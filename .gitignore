@@ -1,0 +1,19 @@
+# Python virtual environment
+sitl_venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# pytest cache
+.pytest_cache/
+
+# Allure test results and reports
+allure-results/
+allure-report/
+
+# PyCharm settings
+.idea/
+
+# Environment variables and secrets
+.env

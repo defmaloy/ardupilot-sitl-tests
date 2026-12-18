@@ -1,0 +1,6 @@
+# Test framework
+pytest==9.2.0
+# MAVLink protocol library for talking to the ArduPilot simulator
+pymavlink==2.4.50
+# Allure reports for pytest
+allure-pytest==2.16.2
