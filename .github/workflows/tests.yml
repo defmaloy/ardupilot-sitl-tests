@@ -1,0 +1,56 @@
+# Runs the SITL tests on every pull request and on every push to main
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sitl-tests:
+    runs-on: ubuntu-latest
+    # Stop a stuck run instead of waiting for the 6-hour default
+    timeout-minutes: 30
+
+    steps:
+      # Download the repository code
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      # Docker builder that supports caching
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Build the simulator image; the cache skips the 5-minute compile on later runs
+      - name: Build the SITL image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ardupilot-sitl:copter-4.7.3
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Start the simulator in the background
+      - name: Start the simulator
+        run: docker run -d --rm -p 5760:5760 --name sitl ardupilot-sitl:copter-4.7.3
+
+      # Same Python version as locally
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      # Install pytest, pymavlink and allure-pytest
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # Run all tests
+      - name: Run tests
+        run: pytest -v
+
+      # Show the simulator log, even when tests fail, to help debugging
+      - name: Show simulator log
+        if: always()
+        run: docker logs sitl
