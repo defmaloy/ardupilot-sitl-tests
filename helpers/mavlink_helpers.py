@@ -71,6 +71,16 @@ def send_command(mav, command, *params, timeout_s=5):
     return reply
 
 
+# Waits for a STATUSTEXT with exactly this text; returns the seconds waited, or None if time runs out
+def wait_for_text(mav, text, timeout_s):
+    start = time.monotonic()
+    while (remaining_s := start + timeout_s - time.monotonic()) > 0:
+        msg = mav.recv_match(type="STATUSTEXT", blocking=True, timeout=min(1, remaining_s))
+        if msg is not None and msg.text == text:
+            return time.monotonic() - start
+    return None
+
+
 # Reads the next heartbeat and returns True if the motors are armed
 def is_armed(mav):
     heartbeat = mav.wait_heartbeat(timeout=5)
