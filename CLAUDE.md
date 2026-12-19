@@ -49,6 +49,7 @@ docker stop sitl
 ## Code rules
 
 - Put a short one-line comment before every test, fixture, helper function, class and constant.
+- Put all module constants at the top of the file, right after the imports.
 - Write tests in AAA style with `# Arrange`, `# Act` and `# Assert` comments.
 - Use named constants from `mavutil.mavlink` (for example `MAV_STATE_STANDBY`), never bare numbers.
 - Helpers return values and do not assert. Tests assert, with a clear failure message.
