@@ -13,6 +13,12 @@ ARM_DISARM = mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM
 # COMMAND_ACK result: the command was accepted
 ACCEPTED = mavutil.mavlink.MAV_RESULT_ACCEPTED
 
+# Time after the arm command when the vehicle must still be armed (DISARM_DELAY is 10 s; margin for CI)
+STILL_ARMED_S = 5
+
+# Max time to wait for auto-disarm (measured ~10 s after the arm command; margin for CI)
+AUTO_DISARM_TIMEOUT_S = 30
+
 
 # Checks that the vehicle arms in STABILIZE once pre-arm checks pass
 @pytest.mark.sitl
@@ -146,13 +152,6 @@ def test_disarm_when_already_disarmed(armable_mav):
     assert reply.result == ACCEPTED, f"Repeated disarm command refused: {reply.texts}"
     assert "Disarming motors" not in reply.texts, "Vehicle disarmed a second time"
     assert not is_armed(armable_mav), "HEARTBEAT shows armed after the repeated command"
-
-
-# Time after the arm command when the vehicle must still be armed (DISARM_DELAY is 10 s; margin for CI)
-STILL_ARMED_S = 5
-
-# Max time to wait for auto-disarm (measured ~10 s after the arm command; margin for CI)
-AUTO_DISARM_TIMEOUT_S = 30
 
 
 # Checks that a vehicle that does not take off disarms by itself, but not too early (BVA: both sides of the delay)
