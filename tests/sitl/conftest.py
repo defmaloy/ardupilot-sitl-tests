@@ -9,11 +9,17 @@ from helpers.mavlink_helpers import (
 # Address of the simulator's MAVLink TCP port (from the Docker port mapping)
 SITL_ADDRESS = "tcp:127.0.0.1:5760"
 
-# Max time to wait for pre-arm checks (measured ~20 s; margin for CI)
-PREARM_TIMEOUT_S = 90
+# Max time to wait until the vehicle is ready
+READY_TIMEOUT_S = 30
 
 # How often the autopilot sends telemetry streams, in Hz
 TELEMETRY_RATE_HZ = 4
+
+# Max time to wait for pre-arm checks (measured ~20 s; margin for CI)
+PREARM_TIMEOUT_S = 90
+
+# Max time to wait for a position estimate (measured ~40 s; margin for CI)
+POSITION_TIMEOUT_S = 120
 
 
 # Opens one MAVLink connection to the simulator for the whole test session
@@ -22,10 +28,6 @@ def mav():
     connection = mavutil.mavlink_connection(SITL_ADDRESS)
     yield connection
     connection.close()
-
-
-# Max time to wait until the vehicle is ready
-READY_TIMEOUT_S = 30
 
 
 # Makes sure the vehicle is in STANDBY (ready) before each test that uses it
@@ -47,10 +49,6 @@ def armable_mav(ready_mav):
     yield ready_mav
     send_command(ready_mav, mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0)
     set_mode(ready_mav, "STABILIZE")
-
-
-# Max time to wait for a position estimate (measured ~40 s; margin for CI)
-POSITION_TIMEOUT_S = 120
 
 
 # Makes the vehicle ready to arm and waits for a position estimate (needed by GPS modes)
