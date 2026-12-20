@@ -17,6 +17,8 @@ docker build -t ardupilot-sitl:copter-4.7.3 .
 # Start the simulator in the background (MAVLink on TCP port 5760)
 docker run -d --rm -p 5760:5760 --name sitl ardupilot-sitl:copter-4.7.3
 
+# The virtual environment is sitl_venv. Use sitl_venv/Scripts/python.exe (Windows) to run Python; plain python is a different interpreter without the project packages.
+
 # Run all tests
 pytest -v
 
