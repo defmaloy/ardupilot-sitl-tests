@@ -1,17 +1,9 @@
 import time
 
 import pytest
-from pymavlink import mavutil
 
+from helpers.mavlink_constants import ACCEPTED, ARM_DISARM, FAILED
 from helpers.mavlink_helpers import is_armed, send_command, set_mode, wait_for_text
-
-# COMMAND_ACK result: the command was refused
-FAILED = mavutil.mavlink.MAV_RESULT_FAILED
-
-# MAVLink command that arms (param 1 = 1) or disarms (param 1 = 0) the motors
-ARM_DISARM = mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM
-# COMMAND_ACK result: the command was accepted
-ACCEPTED = mavutil.mavlink.MAV_RESULT_ACCEPTED
 
 # Time after the arm command when the vehicle must still be armed (DISARM_DELAY is 10 s; margin for CI)
 STILL_ARMED_S = 5

@@ -2,6 +2,7 @@ import time
 from dataclasses import dataclass, field
 from pymavlink import mavutil
 
+from helpers.mavlink_constants import CUSTOM_MODE_FLAG, DO_SET_MODE
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
 TEXT_WAIT_S = 1.0
@@ -99,10 +100,25 @@ def wait_for_position(mav, timeout_s):
     return False
 
 
+# Overrides the throttle stick (RC channel 3) and waits until RC_CHANNELS shows the value; returns True or False
+def override_throttle(mav, pwm, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        # Repeat the override, because the autopilot drops it after a few seconds
+        mav.mav.rc_channels_override_send(
+            mav.target_system, mav.target_component, 0, 0, pwm, 0, 0, 0, 0, 0)
+        channels = mav.recv_match(type="RC_CHANNELS", blocking=True, timeout=1)
+        if channels is not None and channels.chan3_raw == pwm:
+            return True
+    return False
+
+
+# Releases all RC overrides, so the simulator's own stick values apply again (0 means release)
+def release_rc_override(mav):
+    mav.mav.rc_channels_override_send(
+        mav.target_system, mav.target_component, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
 # Switches the flight mode by name; returns the CommandReply of the mode change
 def set_mode(mav, mode_name):
-    return send_command(
-        mav, mavutil.mavlink.MAV_CMD_DO_SET_MODE,
-        mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-        mav.mode_mapping()[mode_name],
-    )
+    return send_command(mav, DO_SET_MODE, CUSTOM_MODE_FLAG, mav.mode_mapping()[mode_name])

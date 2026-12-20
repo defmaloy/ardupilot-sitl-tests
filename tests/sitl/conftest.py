@@ -1,8 +1,9 @@
 import pytest
 from pymavlink import mavutil
+from helpers.mavlink_constants import ARM_DISARM
 from helpers.mavlink_helpers import (
-    request_telemetry, send_command, set_mode, wait_for_position, wait_for_prearm,
-    wait_for_system_status,
+    release_rc_override, request_telemetry, send_command, set_mode, wait_for_position,
+    wait_for_prearm, wait_for_system_status,
 )
 
 
@@ -47,7 +48,7 @@ def armable_mav(ready_mav):
     if not wait_for_prearm(ready_mav, PREARM_TIMEOUT_S):
         pytest.fail(f"Pre-arm checks did not pass within {PREARM_TIMEOUT_S} s")
     yield ready_mav
-    send_command(ready_mav, mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0)
+    send_command(ready_mav, ARM_DISARM, 0)
     set_mode(ready_mav, "STABILIZE")
 
 
@@ -57,3 +58,10 @@ def positioned_mav(armable_mav):
     if not wait_for_position(armable_mav, POSITION_TIMEOUT_S):
         pytest.fail(f"No position estimate within {POSITION_TIMEOUT_S} s")
     return armable_mav
+
+
+# Same as positioned_mav, for tests that override the throttle; releases the override after the test
+@pytest.fixture
+def throttle_mav(positioned_mav):
+    yield positioned_mav
+    release_rc_override(positioned_mav)
