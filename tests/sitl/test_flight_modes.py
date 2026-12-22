@@ -187,7 +187,7 @@ def test_request_active_mode(armable_mav):
 @pytest.mark.xfail(
     strict=True, raises=AssertionError,
     reason="Copter-4.7.3 keeps only the low 8 bits of the mode number, so 256 is accepted as 0 (STABILIZE): "
-           "https://github.com/defmaloy/ardupilot-sitl-tests/issues/7")
+           "https://github.com/serhii-voronyi/ardupilot-sitl-tests/issues/7")
 def test_mode_number_above_8_bits_refused(armable_mav):
     # Arrange: pytest.fail, not assert, so that a setup problem is not hidden by the expected failure
     start_reply = set_mode(armable_mav, "ALT_HOLD")

@@ -1,6 +1,6 @@
 # ArduPilot Copter SITL tests
 
-[![Tests](https://github.com/defmaloy/ardupilot-sitl-tests/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/defmaloy/ardupilot-sitl-tests/actions/workflows/tests.yml)
+[![Tests](https://github.com/serhii-voronyi/ardupilot-sitl-tests/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/serhii-voronyi/ardupilot-sitl-tests/actions/workflows/tests.yml)
 
 System and system integration tests for the ArduPilot Copter autopilot (ArduCopter `Copter-4.7.3`). The tests act as a ground control station: they send MAVLink (Micro Air Vehicle Link) commands to the SITL (Software-in-the-Loop) simulator and check its responses, treating the autopilot as a black box.
 
@@ -62,4 +62,4 @@ tests/sitl/
 
 ## Known issues
 
-- [#7](https://github.com/defmaloy/ardupilot-sitl-tests/issues/7): Copter-4.7.3 accepts flight mode numbers above 255 in `MAV_CMD_DO_SET_MODE` and keeps only the low 8 bits, so 256 switches to STABILIZE. The test `test_mode_number_above_8_bits_refused` is marked as a strict xfail (expected failure) and will start failing when the bug is fixed upstream.
+- [#7](https://github.com/serhii-voronyi/ardupilot-sitl-tests/issues/7): Copter-4.7.3 accepts flight mode numbers above 255 in `MAV_CMD_DO_SET_MODE` and keeps only the low 8 bits, so 256 switches to STABILIZE. The test `test_mode_number_above_8_bits_refused` is marked as a strict xfail (expected failure) and will start failing when the bug is fixed upstream.
