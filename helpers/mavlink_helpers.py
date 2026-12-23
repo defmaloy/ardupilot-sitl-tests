@@ -5,7 +5,9 @@ from dataclasses import dataclass, field
 from pymavlink import mavutil
 from pymavlink.mavextra import distance_lat_lon
 
-from helpers.mavlink_constants import CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF
+from helpers.mavlink_constants import (
+    CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF, REQUEST_MESSAGE,
+)
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
 TEXT_WAIT_S = 1.0
@@ -136,6 +138,23 @@ def release_rc_override(mav):
         mav.target_system, mav.target_component, 0, 0, 0, 0, 0, 0, 0, 0)
 
 
+# Holds the throttle stick inside the with block, also while other helpers read messages; yields True if it was applied
+@contextmanager
+def hold_throttle(mav, pwm):
+    # Called by pymavlink for each received message; repeats the override once per second, before it expires
+    def repeat_override(connection, msg):
+        if msg.get_type() == "HEARTBEAT":
+            connection.mav.rc_channels_override_send(
+                connection.target_system, connection.target_component, 0, 0, pwm, 0, 0, 0, 0, 0)
+
+    mav.message_hooks.append(repeat_override)
+    try:
+        yield override_throttle(mav, pwm)
+    finally:
+        mav.message_hooks.remove(repeat_override)
+        release_rc_override(mav)
+
+
 # Switches the flight mode by name; returns the CommandReply of the mode change
 def set_mode(mav, mode_name):
     return send_command(mav, DO_SET_MODE, CUSTOM_MODE_FLAG, mav.mode_mapping()[mode_name])
@@ -200,6 +219,15 @@ def to_position(msg):
 def read_position(mav, timeout_s=5):
     msg = mav.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=timeout_s)
     return None if msg is None else to_position(msg)
+
+
+# Asks for the home position; returns (latitude, longitude) in degrees, or None if time runs out
+def read_home(mav, timeout_s=5):
+    mav.mav.command_long_send(
+        mav.target_system, mav.target_component, REQUEST_MESSAGE, 0,
+        mavutil.mavlink.MAVLINK_MSG_ID_HOME_POSITION, 0, 0, 0, 0, 0, 0)
+    msg = mav.recv_match(type="HOME_POSITION", blocking=True, timeout=timeout_s)
+    return None if msg is None else (msg.latitude / DEG_TO_INT, msg.longitude / DEG_TO_INT)
 
 
 # Collects every position received inside the with block, also while other helpers read messages

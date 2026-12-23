@@ -3,7 +3,9 @@ import time
 import pytest
 
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM, FAILED
-from helpers.mavlink_helpers import is_armed, send_command, set_mode, wait_for_text
+from helpers.mavlink_helpers import (
+    is_armed, override_throttle, send_command, set_mode, wait_for_text,
+)
 
 # Time after the arm command when the vehicle must still be armed (DISARM_DELAY is 10 s; margin for CI)
 STILL_ARMED_S = 5
@@ -11,18 +13,40 @@ STILL_ARMED_S = 5
 # Max time to wait for auto-disarm (measured ~10 s after the arm command; margin for CI)
 AUTO_DISARM_TIMEOUT_S = 30
 
+# Throttle stick well above zero, in microseconds; too high to arm in STABILIZE
+HIGH_THROTTLE_PWM = 1700
 
-# Checks that the vehicle arms in STABILIZE once pre-arm checks pass
+# Start of every STATUSTEXT that gives a reason for a refused arm command
+ARM_REASON_PREFIX = "Arm: "
+
+
+# Checks that arming is refused, with a reason, before the pre-arm checks pass (state transition: refused)
 @pytest.mark.sitl
-def test_arm_in_stabilize_after_prearm(armable_mav):
-    # Arrange: armable_mav waited for pre-arm checks; mode is STABILIZE
+def test_arm_refused_before_prearm(early_arm):
+    # Arrange: needs a fresh simulator, because the checks pass about 20 s after boot
+
+    # Act: early_arm sent the arm command right after boot, before the first test
+
+    # Assert: the reason can differ, so check only that there is one
+    reply = early_arm.reply
+    assert reply.result == FAILED, f"Arming before the pre-arm checks was not refused: {reply}"
+    assert any(text.startswith(ARM_REASON_PREFIX) for text in reply.texts), f"No reason given: {reply.texts}"
+    assert early_arm.armed is False, f"Vehicle not disarmed after the refused arm command: {early_arm}"
+
+
+# Checks that arming in STABILIZE is refused, with a reason, when the throttle is high (error guessing: stick not at zero)
+@pytest.mark.sitl
+def test_arm_refused_with_high_throttle(throttle_mav):
+    # Arrange: mode is STABILIZE
+    assert override_throttle(throttle_mav, HIGH_THROTTLE_PWM), "Throttle override not applied"
 
     # Act
-    reply = send_command(armable_mav, ARM_DISARM, 1)
+    reply = send_command(throttle_mav, ARM_DISARM, 1)
 
     # Assert
-    assert reply.result == ACCEPTED, f"Arming refused: {reply.texts}"
-    assert is_armed(armable_mav), "HEARTBEAT does not show armed"
+    assert reply.result == FAILED, f"Arming with a high throttle was not refused: {reply}"
+    assert "Arm: Throttle too high" in reply.texts, reply.texts
+    assert not is_armed(throttle_mav), "Motors armed with a high throttle"
 
 
 # Checks that arming is accepted in every mode that allows arming (EP: armable partition)

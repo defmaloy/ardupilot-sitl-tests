@@ -1,12 +1,19 @@
 import time
 
 import pytest
+from pymavlink.mavextra import gps_newpos
 
+from helpers.flight_constants import (
+    ALTITUDE_TOLERANCE_M, ALTITUDE_WATCH_S, GROUND_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S,
+    MOVE_DISTANCE_M, MOVE_TIMEOUT_S, NORTH_DEG, POSITION_TOLERANCE_M,
+)
 from helpers.mavlink_constants import (
     ACCEPTED, ARM_DISARM, CUSTOM_MODE_FLAG, DENIED, DO_SET_MODE, FAILED,
 )
 from helpers.mavlink_helpers import (
-    is_armed, override_throttle, send_command, set_mode, wait_for_text,
+    capture_positions, distance_to, hold_throttle, is_armed, override_throttle, read_home,
+    read_position, record_altitudes, reposition, send_command, set_mode, wait_for_altitude,
+    wait_for_disarm, wait_for_point, wait_for_text,
 )
 
 # Param 1 of DO_SET_MODE with no mode flags set
@@ -18,11 +25,14 @@ UNKNOWN_MODE_NUMBER = 99
 # First mode number that does not fit in 8 bits
 MODE_NUMBER_ABOVE_8_BITS = 256
 
-# Throttle stick in the middle, in microseconds; too high to enter STABILIZE on the ground
+# Throttle stick in the middle, in microseconds; too high to enter STABILIZE on the ground, holds the altitude in flight
 MID_THROTTLE_PWM = 1500
 
 # Max time from the LAND command to disarm (measured ~1 s; must end before the 10 s auto-disarm)
 LAND_DISARM_TIMEOUT_S = 5
+
+# Max time from the RTL command until the vehicle is on the ground at home (measured ~41 s; margin for CI)
+RTL_TIMEOUT_S = 90
 
 
 # Checks that every mode in scope can be entered on the ground while disarmed (EP: valid modes)
@@ -200,3 +210,62 @@ def test_mode_number_above_8_bits_refused(armable_mav):
     assert reply.result in (FAILED, DENIED) and armable_mav.flightmode == "ALT_HOLD", (
         f"Mode number {MODE_NUMBER_ABOVE_8_BITS}: result {reply.result}, mode {armable_mav.flightmode}")
     assert not armed_after, "Motors armed after the refused mode change"
+
+
+# Checks that the mode can be changed in flight and the vehicle holds its altitude (state transition: allowed in flight)
+@pytest.mark.sitl
+@pytest.mark.parametrize("mode", ["LOITER", "ALT_HOLD"])
+def test_mode_change_in_flight_holds_altitude(flying_mav, mode):
+    # Arrange: flying_mav can still be climbing just below HOVER_ALTITUDE_M, so let it settle first
+    record_altitudes(flying_mav, ALTITUDE_WATCH_S)
+    # With the stick at zero the vehicle would descend in the new mode
+    with hold_throttle(flying_mav, MID_THROTTLE_PWM) as throttle_applied:
+        assert throttle_applied, "Throttle override not applied"
+
+        # Act
+        with capture_positions(flying_mav) as positions:
+            reply = set_mode(flying_mav, mode)
+            record_altitudes(flying_mav, ALTITUDE_WATCH_S)
+        armed_after = is_armed(flying_mav)
+
+    # Assert
+    assert reply.result == ACCEPTED, f"Mode change to {mode} in flight refused: {reply.texts}"
+    assert flying_mav.flightmode == mode, f"Mode is {flying_mav.flightmode}, expected {mode}"
+    assert armed_after, f"Motors disarmed in flight after the change to {mode}"
+    assert positions, "No position received after the mode change"
+    altitudes_m = [position.altitude_m for position in positions]
+    assert all(abs(altitude_m - HOVER_ALTITUDE_M) <= ALTITUDE_TOLERANCE_M for altitude_m in altitudes_m), (
+        f"Vehicle did not stay at {HOVER_ALTITUDE_M} m in {mode}: {altitudes_m}")
+
+
+# Checks that RTL flies back, lands at home and disarms (state transition: flight to ground at home)
+@pytest.mark.sitl
+def test_rtl_returns_home_and_disarms(flying_mav):
+    # Arrange: fly away from home
+    home = read_home(flying_mav)
+    assert home is not None, "No home position received"
+    away_point = gps_newpos(*home, NORTH_DEG, MOVE_DISTANCE_M)
+    move_reply = reposition(flying_mav, *away_point, HOVER_ALTITUDE_M)
+    assert move_reply.result == ACCEPTED, f"Move away from home refused: {move_reply}"
+    away_m = wait_for_point(flying_mav, *away_point, POSITION_TOLERANCE_M, MOVE_TIMEOUT_S)
+    assert away_m is not None and away_m <= POSITION_TOLERANCE_M, (
+        f"Point {MOVE_DISTANCE_M} m from home not reached within {MOVE_TIMEOUT_S} s: last distance {away_m} m")
+
+    # Act: armed at the ground means that the vehicle landed and did not fall
+    reply = set_mode(flying_mav, "RTL")
+    ground_m = wait_for_altitude(flying_mav, 0, GROUND_TOLERANCE_M, RTL_TIMEOUT_S)
+    armed_at_ground = is_armed(flying_mav)
+    disarmed = wait_for_disarm(flying_mav, LANDING_TIMEOUT_S)
+    end = read_position(flying_mav)
+
+    # Assert
+    assert reply.result == ACCEPTED, f"Mode change to RTL refused: {reply.texts}"
+    assert ground_m is not None, "No altitude received during RTL"
+    assert abs(ground_m) <= GROUND_TOLERANCE_M, (
+        f"Ground not reached within {RTL_TIMEOUT_S} s: last altitude {ground_m} m")
+    assert armed_at_ground, "Motors disarmed before the vehicle reached the ground"
+    assert disarmed, f"Vehicle did not disarm within {LANDING_TIMEOUT_S} s after reaching the ground"
+    assert end is not None, "No position received after the landing"
+    end_distance_m = distance_to(end, *home)
+    assert end_distance_m <= POSITION_TOLERANCE_M, f"Vehicle landed {end_distance_m} m from home"
+    assert flying_mav.flightmode == "RTL", f"Mode is {flying_mav.flightmode}, expected RTL"
