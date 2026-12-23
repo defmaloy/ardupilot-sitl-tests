@@ -27,3 +27,12 @@ POSITION_TOLERANCE_M = 1
 
 # Max time to wait until the vehicle reaches the point (measured ~5 s; margin for CI)
 MOVE_TIMEOUT_S = 20
+
+# Delay before the battery failsafe starts in the failsafe tests, in seconds (BATT_LOW_TIMER; the default is 10 s)
+BATTERY_DELAY_S = 3
+
+# Allowed difference between the set and the measured battery voltage, in volts (less than the 0.1 V steps of the tests)
+VOLTAGE_TOLERANCE_V = 0.05
+
+# Max time until SYS_STATUS shows a new battery voltage (measured under 0.5 s; margin for CI)
+VOLTAGE_TIMEOUT_S = 10

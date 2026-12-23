@@ -6,7 +6,8 @@ from pymavlink import mavutil
 from pymavlink.mavextra import distance_lat_lon
 
 from helpers.mavlink_constants import (
-    CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF, REQUEST_MESSAGE,
+    ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF,
+    REQUEST_MESSAGE, RUN_PREARM_CHECKS,
 )
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
@@ -14,6 +15,18 @@ TEXT_WAIT_S = 1.0
 
 # GLOBAL_POSITION_INT sends altitudes in millimetres
 MM_PER_M = 1000
+
+# SYS_STATUS sends the battery voltage in millivolts
+MV_PER_V = 1000
+
+# Allowed difference between a parameter value and its 32-bit float copy in PARAM_VALUE
+PARAM_TOLERANCE = 1e-4
+
+# Start of every STATUSTEXT that gives a reason why the pre-arm checks fail
+PREARM_REASON_PREFIX = "PreArm: "
+
+# Params of BATTERY_RESET: mask of the first battery, and full charge in percent
+FIRST_BATTERY_MASK, FULL_CHARGE_PERCENT = 1, 100
 
 # MAVLink integer coordinates are in degrees * 1e7
 DEG_TO_INT = 1e7
@@ -275,3 +288,136 @@ def wait_for_point(mav, latitude_deg, longitude_deg, radius_m, timeout_s):
         if last_distance_m <= radius_m:
             break
     return last_distance_m
+
+
+# Waits until HEARTBEAT shows the flight mode; returns the last mode seen, or None
+def wait_for_mode(mav, mode_name, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    last_mode = None
+    while time.monotonic() < deadline:
+        heartbeat = mav.wait_heartbeat(timeout=1)
+        if heartbeat is None:
+            continue
+        last_mode = mavutil.mode_string_v10(heartbeat)
+        if last_mode == mode_name:
+            break
+    return last_mode
+
+
+# Reads a parameter; returns its value, or None if time runs out
+def read_param(mav, name, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        mav.mav.param_request_read_send(mav.target_system, mav.target_component, name.encode(), -1)
+        msg = mav.recv_match(type="PARAM_VALUE", blocking=True, timeout=1)
+        if msg is not None and msg.param_id == name:
+            return msg.param_value
+    return None
+
+
+# Sets a parameter and waits until PARAM_VALUE confirms the new value; returns True or False
+def set_param(mav, name, value, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        mav.mav.param_set_send(
+            mav.target_system, mav.target_component, name.encode(), value,
+            mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+        msg = mav.recv_match(type="PARAM_VALUE", blocking=True, timeout=1)
+        if msg is not None and msg.param_id == name and abs(msg.param_value - value) <= PARAM_TOLERANCE:
+            return True
+    return False
+
+
+# Waits until the measured battery voltage is within the tolerance; returns the last voltage seen, or None
+def wait_for_voltage(mav, voltage_v, tolerance_v, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    last_voltage_v = None
+    while time.monotonic() < deadline:
+        status = mav.recv_match(type="SYS_STATUS", blocking=True, timeout=1)
+        if status is None:
+            continue
+        last_voltage_v = status.voltage_battery / MV_PER_V
+        if abs(last_voltage_v - voltage_v) <= tolerance_v:
+            break
+    return last_voltage_v
+
+
+# Resets the first battery to full charge, which also ends its failsafe if the voltage is normal; returns the CommandReply
+def reset_battery(mav):
+    return send_command(mav, BATTERY_RESET, FIRST_BATTERY_MASK, FULL_CHARGE_PERCENT)
+
+
+# Repeats the pre-arm checks until they give no reason to refuse arming; returns the last CommandReply and True or False
+def wait_for_clean_prearm(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while True:
+        reply = send_command(mav, RUN_PREARM_CHECKS)
+        clean = reply.result == ACCEPTED and not any(
+            text.startswith(PREARM_REASON_PREFIX) for text in reply.texts)
+        if clean or time.monotonic() >= deadline:
+            return reply, clean
+
+
+# The link with the GCS: sends our HEARTBEAT at an interval, also while other helpers read messages
+class GcsLink:
+    def __init__(self, mav):
+        self._mav = mav
+        self._interval_s = None
+        # Time of every HEARTBEAT that was sent, in seconds
+        self.sent_at_s = []
+
+    # Sends a HEARTBEAT now and then one per interval; also changes the interval of a running link
+    def start(self, interval_s=1):
+        self.stop()
+        self._interval_s = interval_s
+        self._send()
+        self._mav.message_hooks.append(self._send_when_due)
+
+    # Stops sending, so the autopilot sees a lost link; safe to call twice
+    def stop(self):
+        if self._send_when_due in self._mav.message_hooks:
+            self._mav.message_hooks.remove(self._send_when_due)
+
+    # Called by pymavlink for each received message; many arrive per second, so the interval is kept closely
+    def _send_when_due(self, _connection, _msg):
+        if time.monotonic() - self.sent_at_s[-1] >= self._interval_s:
+            self._send()
+
+    # Sends one HEARTBEAT of a ground station
+    def _send(self):
+        self._mav.mav.heartbeat_send(
+            mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+        self.sent_at_s.append(time.monotonic())
+
+
+# Everything the vehicle reported during a with block, in the order of arrival
+@dataclass
+class FlightRecord:
+    texts: list[str] = field(default_factory=list)
+    modes: list[str] = field(default_factory=list)
+    altitudes_m: list[float] = field(default_factory=list)
+    voltages_v: list[float] = field(default_factory=list)
+
+
+# Records texts, modes, altitudes and voltages inside the with block, also while other helpers read messages
+@contextmanager
+def record_flight(mav):
+    record = FlightRecord()
+
+    # Called by pymavlink for each received message
+    def save_message(_connection, msg):
+        msg_type = msg.get_type()
+        if msg_type == "STATUSTEXT":
+            record.texts.append(msg.text)
+        elif msg_type == "HEARTBEAT":
+            record.modes.append(mavutil.mode_string_v10(msg))
+        elif msg_type == "GLOBAL_POSITION_INT":
+            record.altitudes_m.append(msg.relative_alt / MM_PER_M)
+        elif msg_type == "SYS_STATUS":
+            record.voltages_v.append(msg.voltage_battery / MV_PER_V)
+
+    mav.message_hooks.append(save_message)
+    try:
+        yield record
+    finally:
+        mav.message_hooks.remove(save_message)
