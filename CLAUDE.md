@@ -34,7 +34,7 @@ docker stop sitl
 - `helpers/mavlink_helpers.py`: reusable MAVLink helpers (`send_command`, `set_mode`, `wait_for_*`, `is_armed`)
 - `helpers/mavlink_constants.py`: shared MAVLink constants (command results, commands, mode flag)
 - `helpers/flight_constants.py`: flight values shared by fixtures and tests (hover altitude, altitude tolerance, takeoff and landing timeouts)
-- `tests/sitl/conftest.py`: fixtures `mav` (one connection per session), `ready_mav` (STANDBY), `armable_mav` (pre-arm passed, cleanup after the test), `positioned_mav` (position estimate ready), `throttle_mav` (same, releases the throttle override after the test), `guided_mav` (armed in GUIDED on the ground, lands after the test), `flying_mav` (hovering at 10 m in GUIDED)
+- `tests/sitl/conftest.py`: fixtures `mav` (one connection per session), `boot_state` (state saved once at boot, before any test; the boot tests need a fresh simulator), `ready_mav` (STANDBY), `armable_mav` (pre-arm passed, cleanup after the test), `positioned_mav` (position estimate ready), `throttle_mav` (same, releases the throttle override after the test), `guided_mav` (armed in GUIDED on the ground, lands after the test), `flying_mav` (hovering at 10 m in GUIDED)
 - `tests/sitl/`: SITL tests, one file per area of `TEST_STRATEGY.md` (`test_connection.py`, `test_arming.py`, ...)
 - `tests/unit/`: planned, unit tests for `helpers/` with mocks, no simulator
 - `.claude/agents/`: Claude Code subagents; `test-reviewer` reviews tests against the approved table (read-only)
