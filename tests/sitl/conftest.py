@@ -1,9 +1,12 @@
 import pytest
 from pymavlink import mavutil
-from helpers.mavlink_constants import ARM_DISARM
+from helpers.flight_constants import (
+    ALTITUDE_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
+)
+from helpers.mavlink_constants import ACCEPTED, ARM_DISARM
 from helpers.mavlink_helpers import (
-    release_rc_override, request_telemetry, send_command, set_mode, wait_for_position,
-    wait_for_prearm, wait_for_system_status,
+    is_armed, release_rc_override, request_telemetry, send_command, set_mode, takeoff,
+    wait_for_altitude, wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status,
 )
 
 
@@ -65,3 +68,40 @@ def positioned_mav(armable_mav):
 def throttle_mav(positioned_mav):
     yield positioned_mav
     release_rc_override(positioned_mav)
+
+
+# Armed in GUIDED on the ground; after the test, lands if still armed (before the armable_mav cleanup)
+@pytest.fixture
+def guided_mav(positioned_mav):
+    reply = set_mode(positioned_mav, "GUIDED")
+    if reply.result != ACCEPTED:
+        pytest.fail(f"Switch to GUIDED was not accepted: {reply}")
+    reply = send_command(positioned_mav, ARM_DISARM, 1)
+    if reply.result != ACCEPTED:
+        pytest.fail(f"Arming in GUIDED was not accepted: {reply}")
+    yield positioned_mav
+    # A normal disarm command is refused in flight, so land first
+    if is_armed(positioned_mav):
+        reply = set_mode(positioned_mav, "LAND")
+        if reply.result != ACCEPTED:
+            pytest.fail(f"Switch to LAND after the test was not accepted: {reply}")
+        if not wait_for_disarm(positioned_mav, LANDING_TIMEOUT_S):
+            pytest.fail(f"Vehicle did not land and disarm within {LANDING_TIMEOUT_S} s")
+
+
+# Hovering in GUIDED at HOVER_ALTITUDE_M; guided_mav lands the vehicle after the test
+@pytest.fixture
+def flying_mav(guided_mav):
+    reply = takeoff(guided_mav, HOVER_ALTITUDE_M)
+    if reply.result != ACCEPTED:
+        pytest.fail(f"Takeoff was not accepted: {reply}")
+    altitude_m = wait_for_altitude(
+        guided_mav, HOVER_ALTITUDE_M, ALTITUDE_TOLERANCE_M, TAKEOFF_TIMEOUT_S)
+    if altitude_m is None:
+        pytest.fail(f"No altitude received within {TAKEOFF_TIMEOUT_S} s after takeoff")
+    # wait_for_altitude also returns the last altitude when time runs out, so check it here
+    if abs(altitude_m - HOVER_ALTITUDE_M) > ALTITUDE_TOLERANCE_M:
+        pytest.fail(
+            f"Hover altitude {HOVER_ALTITUDE_M} m not reached within {TAKEOFF_TIMEOUT_S} s: "
+            f"last altitude {altitude_m} m")
+    return guided_mav

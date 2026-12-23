@@ -1,17 +1,13 @@
 import time
 
 import pytest
-from pymavlink import mavutil
 
 from helpers.mavlink_constants import (
-    ACCEPTED, ARM_DISARM, CUSTOM_MODE_FLAG, DO_SET_MODE, FAILED,
+    ACCEPTED, ARM_DISARM, CUSTOM_MODE_FLAG, DENIED, DO_SET_MODE, FAILED,
 )
 from helpers.mavlink_helpers import (
     is_armed, override_throttle, send_command, set_mode, wait_for_text,
 )
-
-# COMMAND_ACK result: the command is supported but has invalid parameters
-DENIED = mavutil.mavlink.MAV_RESULT_DENIED
 
 # Param 1 of DO_SET_MODE with no mode flags set
 NO_MODE_FLAGS = 0
