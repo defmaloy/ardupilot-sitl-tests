@@ -76,6 +76,7 @@ Decide small things yourself (names, helpers, comments, timeouts) and list them 
 ## Git and documents
 
 - One branch and one pull request per change. Never work on `main`.
+- After a pull request is merged: switch to main, pull, run git fetch --prune, and delete the local branch. A squash merge needs git branch -D, so first check with gh pr view that the pull request is merged. Never delete a branch that is not merged.
 - Every commit message ends with the line `Assisted-by: Claude` (set in `.claude/settings.json`). No other AI signature, email or link.
 - In pull request descriptions, use plain text, no checkboxes.
 - Write documents in plain English. Spell out an abbreviation on its first use.

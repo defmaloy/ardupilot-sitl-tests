@@ -24,5 +24,11 @@ DO_REPOSITION = mavutil.mavlink.MAV_CMD_DO_REPOSITION
 # MAVLink command that asks for one message (param 1 = message ID)
 REQUEST_MESSAGE = mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE
 
+# MAVLink command that resets the battery state (param 1 = battery mask, param 2 = remaining charge in percent)
+BATTERY_RESET = mavutil.mavlink.MAV_CMD_BATTERY_RESET
+
+# MAVLink command that runs the pre-arm checks now; the reasons arrive as STATUSTEXT messages
+RUN_PREARM_CHECKS = mavutil.mavlink.MAV_CMD_RUN_PREARM_CHECKS
+
 # Mode flag which says that param 2 of DO_SET_MODE is an ArduPilot mode number
 CUSTOM_MODE_FLAG = mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED

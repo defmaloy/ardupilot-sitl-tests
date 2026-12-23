@@ -3,13 +3,14 @@ from dataclasses import dataclass
 import pytest
 from pymavlink import mavutil
 from helpers.flight_constants import (
-    ALTITUDE_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
+    ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
+    VOLTAGE_TIMEOUT_S, VOLTAGE_TOLERANCE_V,
 )
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM
 from helpers.mavlink_helpers import (
-    CommandReply, is_armed, release_rc_override, request_telemetry, send_command, set_mode,
-    takeoff, wait_for_altitude, wait_for_disarm, wait_for_position, wait_for_prearm,
-    wait_for_system_status,
+    CommandReply, GcsLink, is_armed, read_param, release_rc_override, request_telemetry,
+    reset_battery, send_command, set_mode, set_param, takeoff, wait_for_altitude, wait_for_clean_prearm,
+    wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status, wait_for_voltage,
 )
 
 
@@ -27,6 +28,18 @@ PREARM_TIMEOUT_S = 90
 
 # Max time to wait for a position estimate (measured ~40 s; margin for CI)
 POSITION_TIMEOUT_S = 120
+
+# Parameters the failsafe tests change; FS_GCS_ENABLE is last, because the link failsafe is not cleared while it is 0
+FAILSAFE_PARAMS = [
+    "SIM_BATT_VOLTAGE", "BATT_FS_LOW_ACT", "BATT_FS_CRT_ACT", "BATT_CRT_VOLT", "BATT_LOW_TIMER",
+    "FS_GCS_ENABLE",
+]
+
+# Battery settings for the failsafe tests: critical limit in volts and a short delay
+FAILSAFE_BATTERY_SETUP = {"BATT_CRT_VOLT": 10.0, "BATT_LOW_TIMER": BATTERY_DELAY_S}
+
+# Max time until no failsafe blocks arming after the cleanup (measured ~1 s; margin for CI)
+FAILSAFE_CLEAR_TIMEOUT_S = 30
 
 
 # Opens one MAVLink connection to the simulator for the whole test session
@@ -156,3 +169,50 @@ def flying_mav(guided_mav):
             f"Hover altitude {HOVER_ALTITUDE_M} m not reached within {TAKEOFF_TIMEOUT_S} s: "
             f"last altitude {altitude_m} m")
     return guided_mav
+
+
+# Clears every failsafe and restores the parameters; returns a list of problems, empty if the cleanup worked
+def clear_failsafes(mav, gcs_link, saved_params):
+    problems = []
+    gcs_link.start()
+    for name in FAILSAFE_PARAMS[:-1]:
+        if not set_param(mav, name, saved_params[name]):
+            problems.append(f"{name} not restored to {saved_params[name]}")
+    # The reset checks the voltage again, so the voltage must be normal before it
+    normal_v = saved_params["SIM_BATT_VOLTAGE"]
+    voltage_v = wait_for_voltage(mav, normal_v, VOLTAGE_TOLERANCE_V, VOLTAGE_TIMEOUT_S)
+    if voltage_v is None or abs(voltage_v - normal_v) > VOLTAGE_TOLERANCE_V:
+        problems.append(f"battery voltage is {voltage_v} V, expected {normal_v} V")
+    reset_reply = reset_battery(mav)
+    if reset_reply.result != ACCEPTED:
+        problems.append(f"battery reset not accepted: {reset_reply}")
+    # An active failsafe makes the pre-arm checks fail
+    prearm_reply, clean = wait_for_clean_prearm(mav, FAILSAFE_CLEAR_TIMEOUT_S)
+    if not clean:
+        problems.append(f"arming is still blocked: {prearm_reply}")
+    name = FAILSAFE_PARAMS[-1]
+    if not set_param(mav, name, saved_params[name]):
+        problems.append(f"{name} not restored to {saved_params[name]}")
+    gcs_link.stop()
+    return problems
+
+
+# Running GCS link, and battery limits for the failsafe tests; name it before flying_mav or guided_mav in a test,
+# so that its cleanup runs after the landing (in flight the cleanup reports a failure)
+@pytest.fixture
+def gcs_link(ready_mav):
+    request_telemetry(ready_mav, TELEMETRY_RATE_HZ)
+    saved_params = {name: read_param(ready_mav, name) for name in FAILSAFE_PARAMS}
+    if None in saved_params.values():
+        pytest.fail(f"Parameters not received before the test: {saved_params}")
+    link = GcsLink(ready_mav)
+    try:
+        link.start()
+        for name, value in FAILSAFE_BATTERY_SETUP.items():
+            if not set_param(ready_mav, name, value):
+                pytest.fail(f"{name} not set to {value}")
+        yield link
+    finally:
+        problems = clear_failsafes(ready_mav, link, saved_params)
+        if problems:
+            pytest.fail(f"Failsafe cleanup failed: {'; '.join(problems)}")
