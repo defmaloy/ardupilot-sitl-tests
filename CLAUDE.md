@@ -72,7 +72,7 @@ docker stop sitl
 
 ## Workflow
 
-- Make one change at a time, explain it briefly in plain English, and wait for review before the next change.
+- Make one change at a time and explain it briefly in plain English. Do not stop for review after each change; show one report at the end. A test design table still needs approval before any code is written.
 - While writing or fixing tests, run only the new or changed tests.
 - Then use the `test-reviewer` subagent. Give it the approved table and the list of changed files. Check each finding, and fix only the real ones.
 - After all changes, run the full suite once on a fresh simulator. If code changes after that, run it again. Changes only in `.md` files do not need a local run.
