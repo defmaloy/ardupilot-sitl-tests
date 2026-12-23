@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import pytest
 from pymavlink import mavutil
 from helpers.flight_constants import (
@@ -32,6 +34,25 @@ def mav():
     connection = mavutil.mavlink_connection(SITL_ADDRESS)
     yield connection
     connection.close()
+
+
+# Vehicle state right after boot: status, mode name and armed flag (None if no HEARTBEAT arrived)
+@dataclass
+class BootState:
+    status: int | None
+    mode: str
+    armed: bool | None
+
+
+# Saves the state from the first STANDBY heartbeat before any test runs; without STANDBY, saves the last state seen
+@pytest.fixture(scope="session", autouse=True)
+def boot_state(mav):
+    status = wait_for_system_status(mav, mavutil.mavlink.MAV_STATE_STANDBY, READY_TIMEOUT_S)
+    heartbeat = mav.messages.get("HEARTBEAT")
+    armed = None
+    if heartbeat is not None:
+        armed = bool(heartbeat.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+    return BootState(status, mav.flightmode, armed)
 
 
 # Makes sure the vehicle is in STANDBY (ready) before each test that uses it

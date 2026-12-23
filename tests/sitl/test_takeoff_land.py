@@ -21,7 +21,7 @@ ACTIVE = mavutil.mavlink.MAV_STATE_ACTIVE
 # Altitude of the second takeoff command, in metres; far enough from the hover altitude to see a wrong climb
 SECOND_TAKEOFF_ALTITUDE_M = 20
 
-# Takeoff altitude below the lowest valid value (the current altitude), in metres
+# Takeoff altitude below the limit, in metres; 0 m is not tested: the limit is the current altitude, which drifts by a few cm
 ALTITUDE_BELOW_BOUNDARY_M = -1
 
 # Allowed altitude drift of a vehicle that stays on the ground, in metres
@@ -170,6 +170,8 @@ def test_second_takeoff_refused_in_flight(flying_mav):
     assert altitudes_m, "No altitude received after the refused takeoff"
     assert all(abs(altitude_m - HOVER_ALTITUDE_M) <= ALTITUDE_TOLERANCE_M for altitude_m in altitudes_m), (
         f"Vehicle did not stay at {HOVER_ALTITUDE_M} m: {altitudes_m}")
+    assert is_armed(flying_mav), "Motors disarmed after the refused takeoff"
+    assert flying_mav.flightmode == "GUIDED", f"Mode is {flying_mav.flightmode}, expected GUIDED"
 
 
 # Checks that the vehicle flies to a valid point and stays there at the same altitude (EP: valid position)
@@ -226,7 +228,7 @@ def test_move_to_invalid_point_denied(flying_mav):
     assert flying_mav.flightmode == "GUIDED", f"Mode is {flying_mav.flightmode}, expected GUIDED"
 
 
-# Checks that LAND brings the vehicle down and disarms it without a disarm command (state transition: flight to ground)
+# Checks that LAND brings the vehicle down still armed, then disarms it without a disarm command (state transition: flight to ground)
 @pytest.mark.sitl
 def test_land_disarms_and_returns_to_standby(flying_mav):
     # Arrange
@@ -235,10 +237,16 @@ def test_land_disarms_and_returns_to_standby(flying_mav):
 
     # Act
     reply = set_mode(flying_mav, "LAND")
+    ground_m = wait_for_altitude(flying_mav, 0, GROUND_TOLERANCE_M, LANDING_TIMEOUT_S)
+    armed_at_ground = is_armed(flying_mav)
     disarmed = wait_for_disarm(flying_mav, LANDING_TIMEOUT_S)
     status_after = wait_for_system_status(flying_mav, STANDBY, STATUS_TIMEOUT_S)
 
     # Assert
     assert reply.result == ACCEPTED, f"Mode change to LAND refused: {reply.texts}"
-    assert disarmed, f"Vehicle did not land and disarm within {LANDING_TIMEOUT_S} s"
+    assert ground_m is not None, "No altitude received during the landing"
+    assert abs(ground_m) <= GROUND_TOLERANCE_M, (
+        f"Ground not reached within {LANDING_TIMEOUT_S} s: last altitude {ground_m} m")
+    assert armed_at_ground, "Motors disarmed before the vehicle reached the ground"
+    assert disarmed, f"Vehicle did not disarm within {LANDING_TIMEOUT_S} s after reaching the ground"
     assert status_after == STANDBY, f"Status after landing is {status_after}, expected STANDBY"

@@ -1,5 +1,4 @@
 import pytest
-from helpers.mavlink_helpers import wait_for_system_status
 from pymavlink import mavutil
 
 
@@ -7,7 +6,7 @@ from pymavlink import mavutil
 TIMEOUT_S = 30
 
 
-# Checks that the simulator sends a HEARTBEAT after we connect
+# Checks that the simulator sends a HEARTBEAT after we connect (smoke)
 @pytest.mark.sitl
 def test_heartbeat_received(mav):
     # Arrange: the connection is opened by the mav fixture
@@ -16,10 +15,10 @@ def test_heartbeat_received(mav):
     heartbeat = mav.wait_heartbeat(timeout=TIMEOUT_S)
 
     # Assert
-    assert heartbeat is not None, f"NoHEARTBEAT within {TIMEOUT_S} s"
+    assert heartbeat is not None, f"No HEARTBEAT within {TIMEOUT_S} s"
 
 
-# Checks that the simulator reports a quadrotor running ArduPilot
+# Checks that the simulator reports a quadrotor running ArduPilot (smoke)
 @pytest.mark.sitl
 def test_vehicle_is_ardupilot_quadrotor(mav):
     # Arrange
@@ -35,48 +34,36 @@ def test_vehicle_is_ardupilot_quadrotor(mav):
     assert heartbeat.autopilot == expected_autopilot, f"Wrong autopilot: {heartbeat.autopilot}"
 
 
-# Checks that the autopilot finishes booting and reports STANDBY (ready)
+# Checks that the autopilot finishes booting and reports STANDBY (state transition: boot to ready)
 @pytest.mark.sitl
-def test_boot_reaches_standby(mav):
+def test_boot_reaches_standby(boot_state):
     # Arrange
-    expected_state = mavutil.mavlink.MAV_STATE_STANDBY
+    expected_status = mavutil.mavlink.MAV_STATE_STANDBY
 
-    # Act
-    last_state = wait_for_system_status(mav, expected_state, TIMEOUT_S)
+    # Act: boot_state read the status before the first test
 
     # Assert
-    assert last_state == expected_state, (
-        f"Not STANDBY after {TIMEOUT_S} s, last state: {last_state}"
-    )
+    assert boot_state.status == expected_status, f"STANDBY not reached after boot: {boot_state}"
 
 
-# Checks that the vehicle is in STABILIZE mode after boot
+# Checks that the vehicle is in STABILIZE mode after boot (state transition: initial state)
 @pytest.mark.sitl
-def test_mode_after_boot_is_stabilize(ready_mav):
+def test_mode_after_boot_is_stabilize(boot_state):
     # Arrange
     expected_mode = "STABILIZE"
 
-    # Act
-    heartbeat = ready_mav.wait_heartbeat(timeout=TIMEOUT_S)
+    # Act: boot_state read the mode before the first test
 
     # Assert
-    assert heartbeat is not None, f"No HEARTBEAT within {TIMEOUT_S} s"
-    assert ready_mav.flightmode == expected_mode, (
-        f"Wrong mode after boot: {ready_mav.flightmode}"
-    )
+    assert boot_state.mode == expected_mode, f"Wrong mode after boot: {boot_state}"
 
 
-# Checks that the motors are disarmed after boot
+# Checks that the motors are disarmed after boot (state transition: initial state)
 @pytest.mark.sitl
-def test_motors_disarmed_after_boot(ready_mav):
-    # Arrange
-    armed_flag = mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED
+def test_motors_disarmed_after_boot(boot_state):
+    # Arrange: boot_state is saved once per session
 
-    # Act
-    heartbeat = ready_mav.wait_heartbeat(timeout=TIMEOUT_S)
+    # Act: boot_state read the armed flag before the first test
 
-    # Assert
-    assert heartbeat is not None, f"No HEARTBEAT within {TIMEOUT_S} s"
-    assert heartbeat.base_mode & armed_flag == 0, (
-        f"Motors armed after boot, base_mode: {heartbeat.base_mode}"
-    )
+    # Assert: None means that no HEARTBEAT arrived
+    assert boot_state.armed is False, f"Motors not disarmed after boot: {boot_state}"
