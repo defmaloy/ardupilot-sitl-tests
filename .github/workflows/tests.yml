@@ -1,10 +1,18 @@
-# Runs the SITL tests on every pull request and on every push to main
+# Runs the SITL tests on pull requests and on pushes to main, except when only .md files changed
 name: Tests
 
 on:
   pull_request:
+    # Documentation changes do not affect the tests
+    paths-ignore: ["**.md"]
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
+
+# One run at a time per branch or pull request; a new push cancels the outdated run of a pull request, but not of main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   sitl-tests:

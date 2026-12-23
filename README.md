@@ -42,7 +42,7 @@ pytest -v
 docker stop sitl
 ```
 
-CI (Continuous Integration) on GitHub Actions builds the image and runs all tests on every pull request and every push to `main` (`.github/workflows/tests.yml`).
+CI (Continuous Integration) on GitHub Actions builds the image and runs all tests on every pull request and every push to `main`, except when only `.md` files changed (`.github/workflows/tests.yml`).
 
 ## Project structure
 
