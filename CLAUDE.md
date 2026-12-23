@@ -32,10 +32,12 @@ docker stop sitl
 ## Structure
 
 - `helpers/mavlink_helpers.py`: reusable MAVLink helpers (`send_command`, `set_mode`, `wait_for_*`, `is_armed`)
+- `helpers/mavlink_constants.py`: shared MAVLink constants (command results, commands, mode flag)
 - `helpers/flight_constants.py`: flight values shared by fixtures and tests (hover altitude, altitude tolerance, takeoff and landing timeouts)
-- `tests/sitl/conftest.py`: fixtures `mav` (one connection per session), `ready_mav` (STANDBY), `armable_mav` (pre-arm passed, cleanup after the test), `positioned_mav` (position estimate ready), `guided_mav` (armed in GUIDED on the ground, lands after the test), `flying_mav` (hovering at 10 m in GUIDED)
+- `tests/sitl/conftest.py`: fixtures `mav` (one connection per session), `ready_mav` (STANDBY), `armable_mav` (pre-arm passed, cleanup after the test), `positioned_mav` (position estimate ready), `throttle_mav` (same, releases the throttle override after the test), `guided_mav` (armed in GUIDED on the ground, lands after the test), `flying_mav` (hovering at 10 m in GUIDED)
 - `tests/sitl/`: SITL tests, one file per area of `TEST_STRATEGY.md` (`test_connection.py`, `test_arming.py`, ...)
 - `tests/unit/`: planned, unit tests for `helpers/` with mocks, no simulator
+- `.claude/agents/`: Claude Code subagents; `test-reviewer` reviews tests against the approved table (read-only)
 
 ## Test design
 
@@ -71,6 +73,11 @@ docker stop sitl
 ## Workflow
 
 - Make one change at a time, explain it briefly in plain English, and wait for review before the next change.
+- While writing or fixing tests, run only the new or changed tests.
+- Then use the `test-reviewer` subagent. Give it the approved table and the list of changed files. Check each finding, and fix only the real ones.
+- After all changes, run the full suite once on a fresh simulator. If code changes after that, run it again. Changes only in `.md` files do not need a local run.
+- Then show one short report: tests added, full suite result, findings fixed, findings rejected and why, files changed, anything not verified.
+- Commit, push and open the pull request only after the user's OK.
 - Spell out abbreviations on first use in documents (for example "EP (Equivalence Partitioning)").
 - Every change goes through a branch and a pull request. Never commit or push directly to `main`.
 - In pull request descriptions, do not use checkboxes; write what was checked as plain text.
