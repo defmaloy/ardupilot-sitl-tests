@@ -81,6 +81,6 @@ docker stop sitl
 - Spell out abbreviations on first use in documents (for example "EP (Equivalence Partitioning)").
 - Every change goes through a branch and a pull request. Never commit or push directly to `main`.
 - In pull request descriptions, do not use checkboxes; write what was checked as plain text.
-- Merge only after the CI check is green, with "Squash and merge".
+- Merge only after the CI check is green, with "Squash and merge". Exception: a pull request with only `.md` files has no CI run.
 - Do not change the ArduPilot tag in `Dockerfile` or pinned versions in `requirements.txt` without asking.
 - Never commit secrets, keys or `.env` files.
