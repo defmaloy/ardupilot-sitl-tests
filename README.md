@@ -48,6 +48,7 @@ CI (Continuous Integration) on GitHub Actions builds the image and runs all test
 
 ```
 CLAUDE.md                   Project rules for the Claude Code agent
+.claude/agents/             Claude Code subagents (test-reviewer: read-only test review)
 Dockerfile                  Builds ArduCopter Copter-4.7.3 SITL
 TEST_STRATEGY.md            Scope, test levels, risks and order of work
 helpers/
