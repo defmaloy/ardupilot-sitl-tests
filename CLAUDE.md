@@ -68,7 +68,7 @@ Decide small things yourself (names, helpers, comments, timeouts) and list them 
 
 ## Good to know
 
-- The boot tests need a fresh simulator: `boot_state` is saved once, before the first test.
+- The boot tests and A2-09 need a fresh simulator: `boot_state` and `early_arm` are saved once, before the first test.
 - All tests share one MAVLink connection. Remove everything a test adds to it, for example a message hook.
 - A normal disarm command is refused in flight, so land first.
 - `wait_for_*` helpers can return the last value seen after a timeout. Check the value, not only that it exists.

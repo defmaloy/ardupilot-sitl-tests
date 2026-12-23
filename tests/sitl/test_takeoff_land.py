@@ -3,7 +3,8 @@ from pymavlink import mavutil
 from pymavlink.mavextra import gps_newpos
 
 from helpers.flight_constants import (
-    ALTITUDE_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
+    ALTITUDE_TOLERANCE_M, ALTITUDE_WATCH_S, GROUND_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S,
+    MOVE_DISTANCE_M, MOVE_TIMEOUT_S, NORTH_DEG, POSITION_TOLERANCE_M, TAKEOFF_TIMEOUT_S,
 )
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM, DENIED, FAILED
 from helpers.mavlink_helpers import (
@@ -23,24 +24,6 @@ SECOND_TAKEOFF_ALTITUDE_M = 20
 
 # Takeoff altitude below the limit, in metres; 0 m is not tested: the limit is the current altitude, which drifts by a few cm
 ALTITUDE_BELOW_BOUNDARY_M = -1
-
-# Allowed altitude drift of a vehicle that stays on the ground, in metres
-GROUND_TOLERANCE_M = 0.3
-
-# How long to watch that the altitude does not change (on the ground it must end before the 10 s auto-disarm)
-ALTITUDE_WATCH_S = 4
-
-# Compass direction of the move, in degrees
-NORTH_DEG = 0
-
-# Distance of the move, in metres
-MOVE_DISTANCE_M = 20
-
-# Allowed horizontal distance from the expected point, in metres
-POSITION_TOLERANCE_M = 1
-
-# Max time to wait until the vehicle reaches the point (measured ~5 s; margin for CI)
-MOVE_TIMEOUT_S = 20
 
 # Latitude that does not exist, in degrees (the highest valid latitude is 90)
 INVALID_LATITUDE_DEG = 91

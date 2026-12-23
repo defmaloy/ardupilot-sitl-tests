@@ -70,8 +70,8 @@ EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 
 ## 7. Test independence
 
-- A full run starts with a fresh simulator. The boot state is saved before the first test.
-- Every test must start from the same state: connected, STANDBY, disarmed, on the ground. The fixtures are responsible for this. The boot tests use the saved boot state instead.
+- A full run starts with a fresh simulator. The boot state and the answer to one early arm command are saved before the first test.
+- Every test must start from the same state: connected, STANDBY, disarmed, on the ground. The fixtures are responsible for this. The boot tests and the early arming test use the saved data instead.
 - Every test leaves the vehicle on the ground, disarmed, in STABILIZE, with changed parameters restored and no active failsafe.
 
 ## 8. Entry and exit criteria

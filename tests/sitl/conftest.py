@@ -7,8 +7,9 @@ from helpers.flight_constants import (
 )
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM
 from helpers.mavlink_helpers import (
-    is_armed, release_rc_override, request_telemetry, send_command, set_mode, takeoff,
-    wait_for_altitude, wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status,
+    CommandReply, is_armed, release_rc_override, request_telemetry, send_command, set_mode,
+    takeoff, wait_for_altitude, wait_for_disarm, wait_for_position, wait_for_prearm,
+    wait_for_system_status,
 )
 
 
@@ -55,25 +56,54 @@ def boot_state(mav):
     return BootState(status, mav.flightmode, armed)
 
 
-# Makes sure the vehicle is in STANDBY (ready) before each test that uses it
+# Answer to an arm command sent right after boot, and the armed flag after it (None if no HEARTBEAT arrived)
+@dataclass
+class EarlyArm:
+    reply: CommandReply
+    armed: bool | None
+
+
+# Sends one arm command before the pre-arm checks can pass and before any test runs; disarms at once if it worked
+@pytest.fixture(scope="session", autouse=True)
+def early_arm(mav, boot_state):
+    # Without a HEARTBEAT there is no vehicle to talk to; the tests report that themselves
+    if boot_state.armed is None:
+        return EarlyArm(CommandReply(result=None), None)
+    reply = send_command(mav, ARM_DISARM, 1)
+    armed = is_armed(mav)
+    if armed or reply.result == ACCEPTED:
+        send_command(mav, ARM_DISARM, 0)
+    return EarlyArm(reply, armed)
+
+
+# Makes sure the vehicle is in STANDBY (ready) and disarmed before each test that uses it
 @pytest.fixture
 def ready_mav(mav):
     standby = mavutil.mavlink.MAV_STATE_STANDBY
     last_state = wait_for_system_status(mav, standby, READY_TIMEOUT_S)
     if last_state != standby:
         pytest.fail(f"Vehicle not ready: last state {last_state}")
+    # An armed vehicle on the ground is also in STANDBY, so check the armed flag too
+    if is_armed(mav):
+        pytest.fail("Vehicle not ready: it is armed before the test")
     return mav
 
 
-# Makes the vehicle ready to arm; after the test, disarms and returns to STABILIZE
+# Makes the vehicle ready to arm; after the test, disarms, returns to STABILIZE and checks both
 @pytest.fixture
 def armable_mav(ready_mav):
     request_telemetry(ready_mav, TELEMETRY_RATE_HZ)
     if not wait_for_prearm(ready_mav, PREARM_TIMEOUT_S):
         pytest.fail(f"Pre-arm checks did not pass within {PREARM_TIMEOUT_S} s")
     yield ready_mav
-    send_command(ready_mav, ARM_DISARM, 0)
-    set_mode(ready_mav, "STABILIZE")
+    disarm_reply = send_command(ready_mav, ARM_DISARM, 0)
+    mode_reply = set_mode(ready_mav, "STABILIZE")
+    # is_armed reads a new heartbeat, which also updates flightmode
+    armed = is_armed(ready_mav)
+    if armed or ready_mav.flightmode != "STABILIZE":
+        pytest.fail(
+            f"Cleanup failed: armed={armed}, mode={ready_mav.flightmode}, expected disarmed in STABILIZE; "
+            f"disarm: {disarm_reply}, mode change: {mode_reply}")
 
 
 # Makes the vehicle ready to arm and waits for a position estimate (needed by GPS modes)

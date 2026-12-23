@@ -13,8 +13,8 @@ Tests: `tests/sitl/test_flight_modes.py`
 | A3-07 | Mode change without the custom mode flag | EP, invalid | Flag = 0 | DENIED, mode unchanged | `test_mode_change_without_custom_flag_denied` |
 | A3-08 | Requesting the active mode | Error guessing | Already in ALT_HOLD | ACCEPTED, nothing changes | `test_request_active_mode` |
 | A3-09 | Mode number above 8 bits | BVA | 256 | FAILED or DENIED, mode unchanged | `test_mode_number_above_8_bits_refused` (strict xfail, issue #7) |
-| A3-10 | Changing the mode in flight | State transition | Hover at 10 m, throttle stick in the middle, to LOITER and ALT_HOLD | ACCEPTED, new mode, stays armed, altitude held within 0.5 m | planned |
-| A3-11 | RTL in flight | State transition | At 10 m, 20 m away from home | ACCEPTED, returns to within 1 m of home, lands and disarms | planned |
+| A3-10 | Changing the mode in flight | State transition | Hover at 10 m, throttle stick in the middle, to LOITER and ALT_HOLD | ACCEPTED, new mode, stays armed, altitude held within 0.5 m | `test_mode_change_in_flight_holds_altitude` |
+| A3-11 | RTL in flight | State transition | At 10 m, 20 m away from home | ACCEPTED, returns to within 1 m of home, lands and disarms | `test_rtl_returns_home_and_disarms` |
 
 ## Decisions
 
