@@ -10,15 +10,16 @@ System and system integration tests for the ArduPilot Copter autopilot (ArduCopt
 
 ## Coverage
 
-Areas 1-3 of the 8 areas in [TEST_STRATEGY.md](TEST_STRATEGY.md) are covered (42 tests, counting parametrized cases):
+Areas 1-4 of the 8 areas in [TEST_STRATEGY.md](TEST_STRATEGY.md) are covered (54 tests, counting parametrized cases):
 
 | # | Area | Tests | What is checked |
 |---|---|---|---|
 | 1 | Connection and boot | 5 | Heartbeat, vehicle type, STANDBY after boot, STABILIZE mode, disarmed |
 | 2 | Arming and pre-arm checks | 17 | Arming per mode, refusal reasons, disarm, repeated commands, auto-disarm delay |
 | 3 | Flight modes | 20 | Entering each mode in scope, allowed and refused transitions, invalid mode numbers |
+| 4 | Takeoff, move and land | 12 | Takeoff to valid and invalid altitudes, refused takeoff and disarm commands, moving to valid and invalid points, landing with automatic disarm |
 
-Takeoff and landing, failsafes, geofence, missions and parameters (areas 4-8) are not covered yet.
+Failsafes, geofence, missions and parameters (areas 5-8) are not covered yet.
 
 ## Running the tests
 
@@ -50,6 +51,7 @@ CLAUDE.md                   Project rules for the Claude Code agent
 Dockerfile                  Builds ArduCopter Copter-4.7.3 SITL
 TEST_STRATEGY.md            Scope, test levels, risks and order of work
 helpers/
+  flight_constants.py       Shared flight values: altitude, tolerance, timeouts
   mavlink_constants.py      Shared MAVLink constants
   mavlink_helpers.py        Send commands, set modes, wait for states
 tests/sitl/
@@ -57,6 +59,7 @@ tests/sitl/
   test_connection.py        Area 1: connection and boot
   test_arming.py            Area 2: arming and pre-arm checks
   test_flight_modes.py      Area 3: flight modes
+  test_takeoff_land.py      Area 4: takeoff, move and land
 .github/workflows/tests.yml CI workflow
 ```
 

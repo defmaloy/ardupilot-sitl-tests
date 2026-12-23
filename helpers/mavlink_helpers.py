@@ -1,11 +1,23 @@
+import math
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pymavlink import mavutil
+from pymavlink.mavextra import distance_lat_lon
 
-from helpers.mavlink_constants import CUSTOM_MODE_FLAG, DO_SET_MODE
+from helpers.mavlink_constants import CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
 TEXT_WAIT_S = 1.0
+
+# GLOBAL_POSITION_INT sends altitudes in millimetres
+MM_PER_M = 1000
+
+# MAVLink integer coordinates are in degrees * 1e7
+DEG_TO_INT = 1e7
+
+# Param 1 of DO_REPOSITION: fly at the default speed
+DEFAULT_SPEED = -1
 
 
 # Reads heartbeats until system_status equals the expected state or time runs out; returns the last state seen
@@ -48,10 +60,8 @@ class CommandReply:
     texts: list[str] = field(default_factory=list)
 
 
-# Sends a COMMAND_LONG and collects its COMMAND_ACK and STATUSTEXT messages
-def send_command(mav, command, *params, timeout_s=5):
-    params = list(params) + [0] * (7 - len(params))
-    mav.mav.command_long_send(mav.target_system, mav.target_component, command, 0, *params)
+# Collects the COMMAND_ACK and STATUSTEXT messages of a command that was just sent; returns the CommandReply
+def read_command_reply(mav, command, timeout_s):
     reply = CommandReply(result=None)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -70,6 +80,13 @@ def send_command(mav, command, *params, timeout_s=5):
         if msg is not None:
             reply.texts.append(msg.text)
     return reply
+
+
+# Sends a COMMAND_LONG and collects its COMMAND_ACK and STATUSTEXT messages
+def send_command(mav, command, *params, timeout_s=5):
+    params = list(params) + [0] * (7 - len(params))
+    mav.mav.command_long_send(mav.target_system, mav.target_component, command, 0, *params)
+    return read_command_reply(mav, command, timeout_s)
 
 
 # Waits for a STATUSTEXT with exactly this text; returns the seconds waited, or None if time runs out
@@ -122,3 +139,111 @@ def release_rc_override(mav):
 # Switches the flight mode by name; returns the CommandReply of the mode change
 def set_mode(mav, mode_name):
     return send_command(mav, DO_SET_MODE, CUSTOM_MODE_FLAG, mav.mode_mapping()[mode_name])
+
+
+# Sends the takeoff command with a target altitude above home in metres; returns the CommandReply
+def takeoff(mav, altitude_m):
+    return send_command(mav, NAV_TAKEOFF, 0, 0, 0, 0, 0, 0, altitude_m)
+
+
+# Waits until the altitude above home is within the tolerance; returns the last altitude seen in metres, or None
+def wait_for_altitude(mav, altitude_m, tolerance_m, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    last_altitude_m = None
+    while time.monotonic() < deadline:
+        position = mav.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=1)
+        if position is None:
+            continue
+        last_altitude_m = position.relative_alt / MM_PER_M
+        if abs(last_altitude_m - altitude_m) <= tolerance_m:
+            break
+    return last_altitude_m
+
+
+# Reads heartbeats until the motors are disarmed; returns True or False
+def wait_for_disarm(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        heartbeat = mav.wait_heartbeat(timeout=1)
+        if heartbeat is None:
+            continue
+        if not heartbeat.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED:
+            return True
+    return False
+
+
+# Records the altitude above home for the whole duration; returns the list of altitudes in metres
+def record_altitudes(mav, duration_s):
+    deadline = time.monotonic() + duration_s
+    altitudes_m = []
+    while (remaining_s := deadline - time.monotonic()) > 0:
+        position = mav.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=remaining_s)
+        if position is not None:
+            altitudes_m.append(position.relative_alt / MM_PER_M)
+    return altitudes_m
+
+
+# Vehicle position: latitude and longitude in degrees, altitude above home in metres
+@dataclass
+class Position:
+    latitude_deg: float
+    longitude_deg: float
+    altitude_m: float
+
+
+# Converts a GLOBAL_POSITION_INT message to a Position
+def to_position(msg):
+    return Position(msg.lat / DEG_TO_INT, msg.lon / DEG_TO_INT, msg.relative_alt / MM_PER_M)
+
+
+# Waits for the next position message; returns the Position, or None if time runs out
+def read_position(mav, timeout_s=5):
+    msg = mav.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=timeout_s)
+    return None if msg is None else to_position(msg)
+
+
+# Collects every position received inside the with block, also while other helpers read messages
+@contextmanager
+def capture_positions(mav):
+    positions = []
+
+    # Called by pymavlink for each received message
+    def save_position(_connection, msg):
+        if msg.get_type() == "GLOBAL_POSITION_INT":
+            positions.append(to_position(msg))
+
+    mav.message_hooks.append(save_position)
+    try:
+        yield positions
+    finally:
+        mav.message_hooks.remove(save_position)
+
+
+# Returns the horizontal distance between a Position and a point, in metres
+def distance_to(position, latitude_deg, longitude_deg):
+    return distance_lat_lon(
+        position.latitude_deg, position.longitude_deg, latitude_deg, longitude_deg)
+
+
+# Sends DO_REPOSITION as COMMAND_INT (exact coordinates), altitude above home; returns the CommandReply
+def reposition(mav, latitude_deg, longitude_deg, altitude_m, timeout_s=5):
+    mav.mav.command_int_send(
+        mav.target_system, mav.target_component,
+        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, DO_REPOSITION, 0, 0,
+        DEFAULT_SPEED, 0, 0, math.nan,
+        round(latitude_deg * DEG_TO_INT), round(longitude_deg * DEG_TO_INT), altitude_m)
+    return read_command_reply(mav, DO_REPOSITION, timeout_s)
+
+
+# Waits until the vehicle is within the radius of a point; returns the last distance seen in metres, or None
+def wait_for_point(mav, latitude_deg, longitude_deg, radius_m, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    last_distance_m = None
+    while time.monotonic() < deadline:
+        position = read_position(mav, timeout_s=1)
+        if position is None:
+            continue
+        last_distance_m = distance_to(position, latitude_deg, longitude_deg)
+        if last_distance_m <= radius_m:
+            break
+    return last_distance_m
