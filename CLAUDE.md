@@ -1,86 +1,83 @@
 # CLAUDE.md
 
-## Project
-
 System and system integration tests for the ArduPilot Copter autopilot, run against the SITL (Software-in-the-Loop) simulator over MAVLink.
 
-- Autopilot: ArduCopter `Copter-4.7.3`, built in Docker from the official ArduPilot source (`Dockerfile`)
-- Tests: Python 3.14, pytest 9.2.0, pymavlink 2.4.50, allure-pytest 2.16.2 (`requirements.txt`)
-- Scope, test levels, risks and order of work: `TEST_STRATEGY.md`
+- `TEST_STRATEGY.md`: what we test and why
+- `docs/test-design/`: approved test design tables, one file per area
+- This file: how to work in this project
 
 ## Commands
 
+Use `sitl_venv/Scripts/python.exe` (Windows). Plain `python` is another interpreter without the project packages.
+
 ```
-# Build the simulator image (first build takes ~5 minutes)
+# Build the simulator image
 docker build -t ardupilot-sitl:copter-4.7.3 .
 
-# Start the simulator in the background (MAVLink on TCP port 5760)
+# Start a fresh simulator
 docker run -d --rm -p 5760:5760 --name sitl ardupilot-sitl:copter-4.7.3
 
-# The virtual environment is sitl_venv. Use sitl_venv/Scripts/python.exe (Windows) to run Python; plain python is a different interpreter without the project packages.
-
-# Run all tests
-pytest -v
-
-# Run only the tests that need the simulator
-pytest -v -m sitl
+# Run one file, one test, or everything
+sitl_venv/Scripts/python.exe -m pytest -v tests/sitl/test_arming.py
+sitl_venv/Scripts/python.exe -m pytest -v -k test_disarm_on_ground
+sitl_venv/Scripts/python.exe -m pytest -v
 
 # Stop the simulator
 docker stop sitl
 ```
 
-## Structure
+## Workflow: explore, plan, code, commit
 
-- `helpers/mavlink_helpers.py`: reusable MAVLink helpers (`send_command`, `set_mode`, `wait_for_*`, `is_armed`)
-- `helpers/mavlink_constants.py`: shared MAVLink constants (command results, commands, mode flag)
-- `helpers/flight_constants.py`: flight values shared by fixtures and tests (hover altitude, altitude tolerance, takeoff and landing timeouts)
-- `tests/sitl/conftest.py`: fixtures `mav` (one connection per session), `boot_state` (state saved once at boot, before any test; the boot tests need a fresh simulator), `ready_mav` (STANDBY), `armable_mav` (pre-arm passed, cleanup after the test), `positioned_mav` (position estimate ready), `throttle_mav` (same, releases the throttle override after the test), `guided_mav` (armed in GUIDED on the ground, lands after the test), `flying_mav` (hovering at 10 m in GUIDED)
-- `tests/sitl/`: SITL tests, one file per area of `TEST_STRATEGY.md` (`test_connection.py`, `test_arming.py`, ...)
-- `tests/unit/`: planned, unit tests for `helpers/` with mocks, no simulator
-- `.claude/agents/`: Claude Code subagents; `test-reviewer` reviews tests against the approved table (read-only)
+For a small fix (a typo, a comment, a document), skip phases 1 and 2.
 
-## Test design
+**1. Explore.** Read the related tests, helpers and the ArduPilot `Copter-4.7.3` source. Measure the real behaviour in the simulator. Do not change project files.
 
-- Design tests before writing code. For each area, first make a test design table: what is checked, technique, condition / test value, expected result. Wait for review of the table, then write the code.
-- Use ISTQB (International Software Testing Qualifications Board) black-box techniques; the main techniques per area are listed in `TEST_STRATEGY.md`, section 4:
-  - EP (Equivalence Partitioning): one test value per group that behaves the same way, valid and invalid groups
-  - BVA (Boundary Value Analysis): values at each boundary and on both sides of it
-  - Decision table: combinations of conditions and the expected outcome for each
-  - State transition: allowed transitions, and transitions that must be refused
-  - Error guessing: likely mistakes, such as repeated commands or commands sent too early
-- Name the technique in the test's comment, for example `# Checks ... (EP: not-armable partition)`.
-- Turn each table row into a test; use parametrize for rows that share the same logic.
+**2. Plan.** For a new area, or a new or changed row in an existing area, write or update the test design table in `docs/test-design/`, in the same format as the existing ones. Every expected result comes from the source code or a measurement. Name 2-3 safety-critical tests for a deliberate fault. **Stop and wait for approval.** Approving a table also approves its planned rows and the test removals named in it. Rows marked "planned" in an approved table start at phase 3.
 
-## Code rules
+**3. Code.** Work without stopping after each change.
 
-- Put a short one-line comment before every test, fixture, helper function, class and constant.
-- Put all module constants at the top of the file, right after the imports.
-- Write tests in AAA style with `# Arrange`, `# Act` and `# Assert` comments.
-- Use named constants from `mavutil.mavlink` (for example `MAV_STATE_STANDBY`), never bare numbers.
+1. Write the tests from the approved table. While working, run only the new or changed tests.
+2. For the chosen safety-critical tests, create the deliberate fault and check that the test fails. The fault never stays in the project.
+3. Fill in the test names in the design table. Do not write test counts in documents.
+4. Use the `test-reviewer` subagent. Give it the area and the list of changed files. Check each finding, and fix only the real ones.
+5. Run the full suite once on a fresh simulator. If code changes after that, run it again. A change only in documents or `.claude/` needs no local run and has no CI run.
+6. Show one short report: tests added, full suite result, deliberate faults, reviewer findings (fixed, and rejected with the reason), decisions you made, files changed, anything not verified.
+
+**4. Commit.** Only after the user's OK: commit, push the branch and open a pull request. The pull request description includes the deliberate faults and their results, and the result of the full local run. The user merges on GitHub.
+
+## Decide or ask
+
+Decide small things yourself (names, helpers, comments, timeouts) and list them in the report. Ask the user only about:
+
+- Approving a test design table
+- Deleting a test that no approved table names, or changing an expected result
+- Adding a package, or changing a version in `requirements.txt` or `Dockerfile`
+- A simulator result that differs from the approved table: it can be a bug. Never change an expected result just to make a test pass
+- Commit, push and pull request
+
+## Test code
+
+- One short comment line before every test, fixture, helper, class and constant. In a test, end it with the technique, for example `(BVA: below the boundary)`.
+- AAA style with `# Arrange`, `# Act` and `# Assert`. Mark every SITL test with `@pytest.mark.sitl`.
+- Use `parametrize` when only the data changes.
+- Constants go at the top of the file. A constant used in two files goes to `helpers/`. Use names from `mavutil.mavlink`, never bare numbers.
 - Helpers return values and do not assert. Tests assert, with a clear failure message.
-- Mark every SITL test with `@pytest.mark.sitl`.
-- Use `@pytest.mark.parametrize` when only the data changes between cases, not the logic.
-- Timeouts are a maximum wait, not a speed requirement: measure the real time and add a margin for slower CI machines.
-- Tests must not depend on order. Get the start state from fixtures, and leave the vehicle disarmed and in STABILIZE.
-- Reason texts (STATUSTEXT) can arrive just after `COMMAND_ACK`; `send_command` already waits for them.
+- Get the start state from fixtures. Leave the vehicle on the ground, disarmed, in STABILIZE, with changed parameters restored and no active failsafe.
+- Check "nothing happened" for a few seconds when the reaction needs time (movement, altitude, a failsafe). For a mode or the armed state, one new HEARTBEAT after the answer is enough.
+- A timeout is a measured time plus a margin for slower CI (Continuous Integration) machines.
 
-## Facts and versions
+## Good to know
 
-- Take expected results from the real system, not from memory: check the ArduPilot `Copter-4.7.3` source or run the command in SITL first.
-- Before adding or upgrading a package or GitHub Action, check its current version on PyPI or its official release page, and pin the version.
-- Say clearly when something has not been verified.
+- The boot tests need a fresh simulator: `boot_state` is saved once, before the first test.
+- All tests share one MAVLink connection. Remove everything a test adds to it, for example a message hook.
+- A normal disarm command is refused in flight, so land first.
+- `wait_for_*` helpers can return the last value seen after a timeout. Check the value, not only that it exists.
 
-## Workflow
+## Git and documents
 
-- Make one change at a time and explain it briefly in plain English. Do not stop for review after each change; show one report at the end. A test design table still needs approval before any code is written.
-- While writing or fixing tests, run only the new or changed tests.
-- Then use the `test-reviewer` subagent. Give it the approved table and the list of changed files. Check each finding, and fix only the real ones.
-- After all changes, run the full suite once on a fresh simulator. If code changes after that, run it again. Changes only in `.md` files do not need a local run.
-- Then show one short report: tests added, full suite result, findings fixed, findings rejected and why, files changed, anything not verified.
-- Commit, push and open the pull request only after the user's OK.
-- Spell out abbreviations on first use in documents (for example "EP (Equivalence Partitioning)").
-- Every change goes through a branch and a pull request. Never commit or push directly to `main`.
-- In pull request descriptions, do not use checkboxes; write what was checked as plain text.
-- Merge only after the CI check is green, with "Squash and merge". Exception: a pull request with only `.md` files has no CI run.
-- Do not change the ArduPilot tag in `Dockerfile` or pinned versions in `requirements.txt` without asking.
-- Never commit secrets, keys or `.env` files.
+- One branch and one pull request per change. Never work on `main`.
+- Every commit message ends with the line `Assisted-by: Claude` (set in `.claude/settings.json`). No other AI signature, email or link.
+- In pull request descriptions, use plain text, no checkboxes.
+- Write documents in plain English. Spell out an abbreviation on its first use.
+- Each fact lives in one document. Link to it instead of repeating it.
+- Check the current version on the official page before you suggest a package or a GitHub Action. Say clearly what is not verified.

@@ -1,13 +1,13 @@
-# Runs the SITL tests on pull requests and on pushes to main, except when only .md files changed
+# Runs the SITL tests on pull requests and on pushes to main, except when only documents or agent settings changed
 name: Tests
 
 on:
   pull_request:
-    # Documentation changes do not affect the tests
-    paths-ignore: ["**.md"]
+    # Documents and agent settings do not affect the tests
+    paths-ignore: ["**.md", ".claude/**"]
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", ".claude/**"]
 
 # One run at a time per branch or pull request; a new push cancels the outdated run of a pull request, but not of main
 concurrency:

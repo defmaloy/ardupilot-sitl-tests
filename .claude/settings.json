@@ -1,0 +1,20 @@
+{
+  "attribution": {
+    "commit": "Assisted-by: Claude",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "deny": [
+      "Bash(gh pr merge *)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(git push * main)",
+      "PowerShell(git push *:main)",
+      "Read(.env)",
+      "Read(.env.*)"
+    ]
+  }
+}

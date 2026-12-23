@@ -1,81 +1,101 @@
 # Test Strategy: ArduPilot Copter SITL
 
+This document says what we test and why. The exact test cases are in the test design tables in `docs/test-design/`.
+
 ## 1. Goal
 
-Check the core behaviour of the ArduCopter autopilot from the outside, as an external QA (Quality Assurance) team would. Tests send MAVLink (Micro Air Vehicle Link) commands to the SITL (Software-in-the-Loop) simulator and check its responses.
+Check the core behaviour of the ArduCopter autopilot from the outside, as an external QA (Quality Assurance) team would. The tests act as a ground control station: they send MAVLink (Micro Air Vehicle Link) commands to the SITL (Software-in-the-Loop) simulator and check its responses.
 
-## 2. System under test
+## 2. System under test and environment
 
 | Item | Value |
 |---|---|
 | Autopilot | ArduCopter `Copter-4.7.3`, built in Docker from the official ArduPilot source |
-| Connection | TCP port 5760, tests act as a ground control station |
-| MAVLink library | `pymavlink` 2.4.50 |
+| Simulator | One Docker container, real-time speed (1×) |
+| Connection | MAVLink over TCP, port 5760 |
+| Local runs | Docker Desktop on Windows |
+| CI (Continuous Integration) | GitHub Actions, Linux |
+
+The exact versions of the Python packages are in `requirements.txt`.
 
 ## 3. Test levels
 
-Levels follow the ISTQB (International Software Testing Qualifications Board) CTFL v4 syllabus.
+The levels follow the ISTQB (International Software Testing Qualifications Board) CTFL (Certified Tester Foundation Level) v4 syllabus.
 
-| Level | Covered | Where | Reason |
+| Level | Covered | Where | What and why |
 |---|---|---|---|
-| Component | No | — | ArduPilot covers its own C++ code with GTest unit tests on every commit |
-| Component integration | Yes, small | `tests/unit/` | Tests our own Python helper functions with mocks, no simulator |
+| Component | Planned | `tests/unit/` | Only our own Python helpers, with mocks and without the simulator. ArduPilot tests its own C++ code |
+| Component integration | No | — | ArduPilot covers how its internal parts work together |
 | System | Yes, main level | `tests/sitl/` | The autopilot is tested as a black box |
-| System integration | Yes | `tests/sitl/` | The MAVLink interface: message types, fields and value ranges |
+| System integration | Yes | `tests/sitl/` | The MAVLink interface: commands, answers, message fields and value ranges |
 | Acceptance | No | — | Needs real hardware and real flights |
 
-Note: `tests/unit/` tests only this project's Python helpers. It is not related to ArduPilot's own C++ unit tests.
-
-## 4. Feature map and risk
+## 4. Areas and risk
 
 | # | Area | Risk | Main techniques |
 |---|---|---|---|
-| 1 | Connection and boot | Low, but every other test depends on it | Smoke, state transition |
-| 2 | Arming and pre-arm checks | High | Decision table, state transition |
-| 3 | Flight modes: STABILIZE, ALT_HOLD, LOITER, GUIDED, AUTO, RTL, LAND | High | EP (Equivalence Partitioning), state transition |
-| 4 | Takeoff, move and land in GUIDED mode | Medium | BVA (Boundary Value Analysis), state transition |
-| 5 | Failsafes: lost ground station link, low battery | High | Decision table, state transition |
+| 1 | Connection and boot | Low, but every other area depends on it | Smoke, state transition |
+| 2 | Arming and pre-arm checks | High | EP, BVA, state transition, error guessing |
+| 3 | Flight modes: STABILIZE, ALT_HOLD, LOITER, GUIDED, AUTO, RTL, LAND | High | EP, BVA, state transition, error guessing |
+| 4 | Takeoff, move and land in GUIDED mode | Medium, but the areas below depend on it | EP, BVA, state transition, error guessing |
+| 5 | Failsafes: lost ground station link, low battery | High | Decision table, BVA, state transition, error guessing |
 | 6 | Geofence | High | BVA |
 | 7 | Missions in AUTO mode | Medium | State transition, error guessing |
 | 8 | Parameters: read, write, out-of-range values | Low | EP, BVA |
 
-**Order of work:** areas are covered in the order of the table. Connection comes first because all other areas depend on it; high-risk areas come before medium and low ones.
+EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
+
+**Order of work:** first come the areas that others depend on, then the rest by risk. For example, takeoff and landing come before failsafes, because a failsafe in flight can be tested only when the vehicle can take off and land safely.
+
+**Techniques:** for an area without tests, the techniques are a plan. They are updated when its test design table is approved.
 
 ### Out of scope
 
-- The other flight modes (niche or need special sensors): AUTOTUNE, FLOWHOLD, THROW, AVOID_ADSB and others
+- Other flight modes (niche, or they need special sensors): AUTOTUNE, FLOWHOLD, THROW, AVOID_ADSB and others
 - Real radio links and hardware interfaces
 - Performance testing
 
-## 5. Test environment
+## 5. Test design
 
-| Item | Value |
-|---|---|
-| Simulator | Docker image `ardupilot-sitl:copter-4.7.3`, real-time speed (1×) |
-| Python / pytest | Python 3.14, pytest 9.2.0 |
-| Local | Docker Desktop on Windows |
-| CI (Continuous Integration) | GitHub Actions, Linux |
+1. Each area starts with a test design table: what is checked, technique, condition and expected result.
+2. Expected results come from the ArduPilot source code or from a measurement in the simulator, not from memory.
+3. The table is approved before any test code is written.
+4. Each table is stored in `docs/test-design/`, so every test can be traced back to its row.
 
-## 6. Test independence
+## 6. Can we trust the tests?
 
-Every SITL test starts from the same state: connected, STANDBY, disarmed, on the ground. A fixture checks this before each test. Tests that fly return the vehicle to the ground and disarm it. If a test module cannot do this reliably, it runs with a fresh container.
+- **False passes:** a test must fail when the behaviour is broken. For safety-critical tests we create a deliberate fault and check that the test fails. Example: the motors are stopped in the air, and the landing test must fail. The faults and their results are written in the pull request.
+- **Checks over time:** "nothing happened" is checked for a few seconds when the reaction needs time to show (movement, altitude, a failsafe). For a mode or the armed state, one new HEARTBEAT after the answer is enough.
+- **Flaky tests:** a timeout is a measured time plus a margin for slower CI machines. A test must not check a value at a limit that drifts by itself.
 
-## 7. Entry and exit criteria
+## 7. Test independence
+
+- A full run starts with a fresh simulator. The boot state is saved before the first test.
+- Every test must start from the same state: connected, STANDBY, disarmed, on the ground. The fixtures are responsible for this. The boot tests use the saved boot state instead.
+- Every test leaves the vehicle on the ground, disarmed, in STABILIZE, with changed parameters restored and no active failsafe.
+
+## 8. Entry and exit criteria
 
 - **Entry:** the Docker image builds, and the simulator reaches STANDBY.
-- **Exit:** all planned tests pass, or each failure is documented as a bug with a strict xfail test, and CI is green.
+- **Exit for an area:** every row of its table has a test, all tests pass or have a documented bug, and CI is green.
 
-## 8. Bug handling
+## 9. Bug handling
 
-Each confirmed bug gets a GitHub issue with steps to reproduce, plus a strict xfail test (an expected-failure test that alerts us if the bug is ever fixed). Confirmed ArduPilot bugs can be reported upstream to the ArduPilot project.
+1. Each confirmed bug gets a GitHub issue with steps to reproduce.
+2. The test stays in the suite as a strict xfail (an expected failure). It alerts us when the bug is fixed.
+3. A confirmed ArduPilot bug can be reported to the ArduPilot project.
 
-## 9. CI pipeline
+## 10. CI pipeline
 
-1. Unit tests run first (fast, no Docker).
-2. The Docker image is built and the SITL tests run.
-3. An Allure report is attached to every run.
+**Works today:** on every pull request and every push to `main`, the Docker image is built, a fresh simulator starts, and all tests run. The run is skipped when only documents or agent settings changed.
 
-## 10. Known limits
+**Planned:**
 
-- SITL physics is simpler than real flight: results show the autopilot's logic, not real-world flight quality.
-- CI machines are slower than a local PC, so timeouts include a safety margin.
+- Unit tests for the helpers, before the Docker build
+- Allure report for every run
+- SITL tests split between several simulators, to keep the run short
+
+## 11. Known limits
+
+- SITL physics is simpler than real flight: the results show the autopilot's logic, not real flight quality.
+- The tests run on one autopilot version. Another version needs a new check of the expected results.
