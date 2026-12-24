@@ -21,18 +21,6 @@ Rows are in order of importance. "Reached" means the `MISSION_ITEM_REACHED` mess
 | A7-11 | Deleting a mission on the ground | State transition | Disarmed, mission loaded; `MISSION_CLEAR_ALL` | `MAV_MISSION_ACCEPTED`, 0 items | `test_delete_mission_on_ground` |
 | A7-12 | Current item in a mission that is read back | Error guessing | Disarmed on the ground, takeoff, land and RTL loaded, `DO_SET_MISSION_CURRENT` = 2 | Only item 2 has `current` = 1 | `test_only_current_item_has_current_flag` (strict xfail, [issue #21](https://github.com/serhii-voronyi/ardupilot-sitl-tests/issues/21)) |
 
-## Estimated time
-
-About 7 minutes in total, from the measured flight times plus about 7 s of preparation and cleanup per test. The last full CI (Continuous Integration) run took 38 minutes, so the new total is about 45 minutes.
-
-| Tests | Seconds, about |
-|---|---|
-| A7-01 | 75 |
-| A7-02, A7-03 | 50 + 45 |
-| A7-04 | 35 |
-| A7-06, A7-07, A7-08 | 45 + 50 + 60 |
-| A7-05, A7-09, A7-10, A7-11, A7-12 | 30 together |
-
 ## Decisions
 
 - **A7-01 does not trust only the vehicle's own report:** `MISSION_ITEM_REACHED` shows what the autopilot thinks. The recorded positions prove that the vehicle was really at the waypoints, and in the right order.

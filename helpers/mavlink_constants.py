@@ -51,5 +51,8 @@ MISSION_START = mavutil.mavlink.MAV_CMD_MISSION_START
 # MAVLink command that selects the current mission item (param 1 = item number)
 SET_MISSION_CURRENT = mavutil.mavlink.MAV_CMD_DO_SET_MISSION_CURRENT
 
+# MAVLink command that restarts the autopilot (param 1 = 1); refused while the vehicle is armed
+RESTART = mavutil.mavlink.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN
+
 # Mode flag which says that param 2 of DO_SET_MODE is an ArduPilot mode number
 CUSTOM_MODE_FLAG = mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
