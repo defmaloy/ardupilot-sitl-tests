@@ -10,10 +10,10 @@ from helpers.mavlink_constants import (
     ACCEPTED, ARM_DISARM, DO_FENCE_ENABLE, FENCE_CEILING, FENCE_CIRCLE, FENCE_POLYGON,
 )
 from helpers.mavlink_helpers import (
-    CommandReply, GcsLink, clear_fence_points, clear_mission, is_armed, read_mission_count, read_param,
-    release_rc_override, request_telemetry, reset_battery, send_command, set_mode, set_param, set_params,
-    takeoff, wait_for_altitude, wait_for_clean_prearm, wait_for_disarm, wait_for_position, wait_for_prearm,
-    wait_for_system_status, wait_for_voltage,
+    RECONNECT_TIMEOUT_S, CommandReply, GcsLink, clear_fence_points, clear_mission, is_armed, peek_connection,
+    read_mission_count, read_param, release_rc_override, reopen_connection, request_telemetry, reset_battery,
+    send_command, set_mode, set_param, set_params, takeoff, wait_for_altitude, wait_for_clean_prearm,
+    wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status, wait_for_voltage,
 )
 
 
@@ -56,13 +56,18 @@ FENCE_OFF, ALL_FENCES_EXCEPT_FLOOR = 0, FENCE_CEILING | FENCE_CIRCLE | FENCE_POL
 # Max time until the fence does not block arming after the cleanup (measured ~1 s; margin for CI)
 FENCE_CLEAR_TIMEOUT_S = 30
 
+# Parameters the parameter tests change
+CHANGED_PARAMS = ["PILOT_TKO_ALT_M", "PILOT_SPD_UP", "MIS_RESTART"]
+
 
 # Opens one MAVLink connection to the simulator for the whole test session
 @pytest.fixture(scope="session")
 def mav():
     connection = mavutil.mavlink_connection(SITL_ADDRESS)
     yield connection
-    connection.close()
+    # There is no port if the simulator did not come back after a restart
+    if connection.port is not None:
+        connection.close()
 
 
 # Vehicle state right after boot: status, mode name and armed flag (None if no HEARTBEAT arrived)
@@ -294,3 +299,19 @@ def mission_cleanup(ready_mav):
         problems.append(f"MIS_RESTART not restored to {restart}")
     if problems:
         pytest.fail(f"Mission cleanup failed: {'; '.join(problems)}")
+
+
+# Restores the parameters after the test, and first the connection if a restart left it broken; name it before
+# armable_mav in a test, so that its cleanup runs after the disarm
+@pytest.fixture
+def param_cleanup(ready_mav):
+    saved_params = {name: read_param(ready_mav, name) for name in CHANGED_PARAMS}
+    if None in saved_params.values():
+        pytest.fail(f"Parameters not received before the test: {saved_params}")
+    yield
+    if peek_connection(ready_mav, READY_TIMEOUT_S) is not True:
+        if not reopen_connection(ready_mav, RECONNECT_TIMEOUT_S):
+            pytest.fail(f"Parameter cleanup failed: no connection to the simulator within {RECONNECT_TIMEOUT_S} s")
+    not_restored = set_params(ready_mav, saved_params)
+    if not_restored:
+        pytest.fail(f"Parameter cleanup failed: not restored: {not_restored}")

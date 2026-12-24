@@ -1,4 +1,6 @@
 import math
+import select
+import socket
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -7,7 +9,7 @@ from pymavlink.mavextra import distance_lat_lon
 
 from helpers.mavlink_constants import (
     ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, FENCE_MISSION, FLIGHT_MISSION,
-    NAV_TAKEOFF, REQUEST_MESSAGE, RUN_PREARM_CHECKS,
+    NAV_TAKEOFF, REQUEST_MESSAGE, RESTART, RUN_PREARM_CHECKS,
 )
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
@@ -21,6 +23,18 @@ MV_PER_V = 1000
 
 # Allowed difference between a parameter value and its 32-bit float copy in PARAM_VALUE
 PARAM_TOLERANCE = 1e-4
+
+# Index in a PARAM_VALUE that is not a part of the full parameter list
+NO_PARAM_INDEX = 65535
+
+# Pause between two attempts to open the connection again, in seconds
+RECONNECT_PAUSE_S = 0.5
+
+# Max time until the simulator sends data again after a restart (measured ~4 s; margin for CI)
+RECONNECT_TIMEOUT_S = 60
+
+# How long to drop old parameter answers before a new request, in seconds (an answer takes up to ~0.1 s)
+OLD_ANSWERS_S = 0.3
 
 # Start of every STATUSTEXT that gives a reason why the pre-arm checks fail
 PREARM_REASON_PREFIX = "PreArm: "
@@ -337,6 +351,152 @@ def set_param(mav, name, value, timeout_s=5):
 # Sets several parameters in the given order; returns the names of those that were not confirmed
 def set_params(mav, values):
     return [name for name, value in values.items() if not set_param(mav, name, value)]
+
+
+# Answer to one parameter request: the PARAM_VALUE values, the PARAM_ERROR reasons and the STATUSTEXT messages
+@dataclass
+class ParamReply:
+    values: list[float] = field(default_factory=list)
+    errors: list[int] = field(default_factory=list)
+    texts: list[str] = field(default_factory=list)
+
+
+# Drops late answers to earlier requests: read_param and set_param can send a request twice and read only one answer
+def drop_old_param_answers(mav):
+    deadline = time.monotonic() + OLD_ANSWERS_S
+    while (remaining_s := deadline - time.monotonic()) > 0:
+        mav.recv_match(type="PARAM_VALUE", blocking=True, timeout=remaining_s)
+
+
+# Collects the answers for one parameter, selected by name or by index, and all texts; returns the ParamReply
+def read_param_reply(mav, name=None, index=None, timeout_s=5):
+    reply = ParamReply()
+    deadline = time.monotonic() + timeout_s
+    while (remaining_s := deadline - time.monotonic()) > 0:
+        msg = mav.recv_match(
+            type=["PARAM_VALUE", "PARAM_ERROR", "STATUSTEXT"], blocking=True, timeout=min(1, remaining_s))
+        if msg is None:
+            continue
+        if msg.get_type() == "STATUSTEXT":
+            reply.texts.append(msg.text)
+            continue
+        if (msg.param_id != name) if index is None else (msg.param_index != index):
+            continue
+        # An error can be followed by the value and a text, so keep reading a little longer after the first answer
+        if not reply.values and not reply.errors:
+            deadline = time.monotonic() + TEXT_WAIT_S
+        if msg.get_type() == "PARAM_VALUE":
+            reply.values.append(msg.param_value)
+        else:
+            reply.errors.append(msg.error)
+    return reply
+
+
+# Sends one PARAM_SET, without repeating it; returns the ParamReply
+def write_param(mav, name, value):
+    drop_old_param_answers(mav)
+    mav.mav.param_set_send(
+        mav.target_system, mav.target_component, name.encode(), value, mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+    return read_param_reply(mav, name=name)
+
+
+# Asks once for a parameter by name; returns the ParamReply
+def request_param(mav, name):
+    drop_old_param_answers(mav)
+    mav.mav.param_request_read_send(mav.target_system, mav.target_component, name.encode(), -1)
+    return read_param_reply(mav, name=name)
+
+
+# Asks once for a parameter by its index in the full list; returns the ParamReply
+def request_param_by_index(mav, index):
+    mav.mav.param_request_read_send(mav.target_system, mav.target_component, b"", index)
+    return read_param_reply(mav, index=index)
+
+
+# Asks for the full parameter list; returns its PARAM_VALUE messages up to the last index, or until time runs out
+def read_param_list(mav, timeout_s):
+    mav.mav.param_request_list_send(mav.target_system, mav.target_component)
+    deadline = time.monotonic() + timeout_s
+    received = []
+    while time.monotonic() < deadline:
+        msg = mav.recv_match(type="PARAM_VALUE", blocking=True, timeout=1)
+        # The vehicle also sends single values by itself, they are not a part of the list
+        if msg is None or msg.param_index == NO_PARAM_INDEX:
+            continue
+        received.append(msg)
+        if msg.param_index == msg.param_count - 1:
+            break
+    return received
+
+
+# Asks for the time since the autopilot started; returns it in milliseconds, or None if time runs out
+def read_boot_time(mav, timeout_s=5):
+    mav.mav.command_long_send(
+        mav.target_system, mav.target_component, REQUEST_MESSAGE, 0,
+        mavutil.mavlink.MAVLINK_MSG_ID_SYSTEM_TIME, 0, 0, 0, 0, 0, 0)
+    msg = mav.recv_match(type="SYSTEM_TIME", blocking=True, timeout=timeout_s)
+    return None if msg is None else msg.time_boot_ms
+
+
+# Sends the restart command; returns the COMMAND_ACK result, or None if there was no answer
+def request_restart(mav, timeout_s=5):
+    mav.mav.command_long_send(mav.target_system, mav.target_component, RESTART, 0, 1, 0, 0, 0, 0, 0, 0)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        msg = mav.recv_match(type="COMMAND_ACK", blocking=True, timeout=1)
+        # Return at once: the connection breaks right after the answer
+        if msg is not None and msg.command == RESTART:
+            return msg.result
+    return None
+
+
+# Looks for incoming bytes without removing them; returns True if there are some, False if the simulator closed the
+# connection, None if nothing arrived in time
+def peek_connection(mav, timeout_s):
+    if mav.port is None:
+        return False
+    try:
+        if not select.select([mav.port], [], [], timeout_s)[0]:
+            return None
+        return bool(mav.port.recv(1, socket.MSG_PEEK))
+    except OSError:
+        return False
+
+
+# Reads and drops all bytes until the simulator closes the connection; returns True or False
+def wait_for_disconnect(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while (remaining_s := deadline - time.monotonic()) > 0:
+        state = peek_connection(mav, remaining_s)
+        if state is False:
+            return True
+        if state:
+            try:
+                mav.port.recv(4096)
+            except OSError:
+                return True
+    return False
+
+
+# Opens the TCP connection again inside the same connection object, so all fixtures and tests can still use it; returns
+# True when the simulator sends data, or False if time runs out
+def reopen_connection(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while (remaining_s := deadline - time.monotonic()) > 0:
+        if mav.port is not None:
+            mav.port.close()
+            mav.port = None
+        try:
+            mav.do_connect()
+        except OSError:
+            continue
+        # Docker can accept the connection before the simulator listens, and then closes it
+        if peek_connection(mav, remaining_s):
+            # pymavlink waits for data on this number
+            mav.fd = mav.port.fileno()
+            return True
+        time.sleep(RECONNECT_PAUSE_S)
+    return False
 
 
 # Waits for the MISSION_ACK of the geofence points; returns True if they were accepted

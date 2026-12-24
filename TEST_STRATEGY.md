@@ -41,7 +41,7 @@ The levels follow the ISTQB (International Software Testing Qualifications Board
 | 5 | Failsafes: lost ground station link, low battery | High | Decision table, BVA, state transition, error guessing |
 | 6 | Geofence | High | State transition, BVA, EP, decision table, error guessing |
 | 7 | Missions in AUTO mode | Medium | State transition, EP, decision table, error guessing |
-| 8 | Parameters: read, write, out-of-range values | Low | EP, BVA |
+| 8 | Parameters: read, write, out-of-range values | Low | State transition, EP, BVA, error guessing |
 
 EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 
@@ -82,7 +82,7 @@ EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 ## 9. Bug handling
 
 1. Each confirmed bug gets a GitHub issue with steps to reproduce.
-2. The test stays in the suite as a strict xfail (an expected failure). It alerts us when the bug is fixed.
+2. The test stays in the suite as a strict xfail (an expected failure). It alerts us when the bug is fixed. Exception: a bug that stops the simulator gets an issue but no test, because all tests after it would fail.
 3. A confirmed ArduPilot bug can be reported to the ArduPilot project.
 
 ## 10. CI pipeline
