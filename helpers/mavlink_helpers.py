@@ -24,6 +24,9 @@ MV_PER_V = 1000
 # Allowed difference between a parameter value and its 32-bit float copy in PARAM_VALUE
 PARAM_TOLERANCE = 1e-4
 
+# EKF flags that show a usable horizontal position: the current one, and the one predicted for the time after arming
+POSITION_FLAGS = mavutil.mavlink.EKF_POS_HORIZ_ABS | mavutil.mavlink.EKF_PRED_POS_HORIZ_ABS
+
 # Index in a PARAM_VALUE that is not a part of the full parameter list
 NO_PARAM_INDEX = 65535
 
@@ -136,12 +139,20 @@ def is_armed(mav):
 
 # Waits until the EKF reports a usable horizontal position (needed by GPS modes); returns True or False
 def wait_for_position(mav, timeout_s):
-    needed = (mavutil.mavlink.EKF_POS_HORIZ_ABS
-              | mavutil.mavlink.EKF_PRED_POS_HORIZ_ABS)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         report = mav.recv_match(type="EKF_STATUS_REPORT", blocking=True, timeout=1)
-        if report is not None and report.flags & needed == needed:
+        if report is not None and report.flags & POSITION_FLAGS == POSITION_FLAGS:
+            return True
+    return False
+
+
+# Waits until the EKF reports no horizontal position, for example after a GPS loss; returns True or False
+def wait_for_position_lost(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        report = mav.recv_match(type="EKF_STATUS_REPORT", blocking=True, timeout=1)
+        if report is not None and not report.flags & POSITION_FLAGS:
             return True
     return False
 

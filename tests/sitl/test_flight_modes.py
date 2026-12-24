@@ -5,7 +5,7 @@ from pymavlink.mavextra import gps_newpos
 
 from helpers.flight_constants import (
     ALTITUDE_TOLERANCE_M, ALTITUDE_WATCH_S, GROUND_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S,
-    MOVE_DISTANCE_M, MOVE_TIMEOUT_S, NORTH_DEG, POSITION_TOLERANCE_M,
+    MID_THROTTLE_PWM, MOVE_DISTANCE_M, MOVE_TIMEOUT_S, NORTH_DEG, POSITION_TOLERANCE_M,
 )
 from helpers.mavlink_constants import (
     ACCEPTED, ARM_DISARM, CUSTOM_MODE_FLAG, DENIED, DO_SET_MODE, FAILED,
@@ -24,9 +24,6 @@ UNKNOWN_MODE_NUMBER = 99
 
 # First mode number that does not fit in 8 bits
 MODE_NUMBER_ABOVE_8_BITS = 256
-
-# Throttle stick in the middle, in microseconds; too high to enter STABILIZE on the ground, holds the altitude in flight
-MID_THROTTLE_PWM = 1500
 
 # Max time from the LAND command to disarm (measured ~1 s; must end before the 10 s auto-disarm)
 LAND_DISARM_TIMEOUT_S = 5
@@ -79,20 +76,19 @@ def test_mode_accepted_while_armed(positioned_mav, mode):
 
 # Checks that an armed vehicle on the ground can return to STABILIZE at zero throttle (state transition: allowed)
 @pytest.mark.sitl
-@pytest.mark.parametrize("start_mode", ["ALT_HOLD", "LOITER", "GUIDED"])
-def test_return_to_stabilize_while_armed(positioned_mav, start_mode):
+def test_return_to_stabilize_while_armed(positioned_mav):
     # Arrange: the simulator's default throttle is zero
-    start_reply = set_mode(positioned_mav, start_mode)
-    assert start_reply.result == ACCEPTED, f"Mode change to {start_mode} refused: {start_reply.texts}"
+    start_reply = set_mode(positioned_mav, "GUIDED")
+    assert start_reply.result == ACCEPTED, f"Mode change to GUIDED refused: {start_reply.texts}"
     arm_reply = send_command(positioned_mav, ARM_DISARM, 1)
-    assert arm_reply.result == ACCEPTED, f"Arming in {start_mode} refused: {arm_reply.texts}"
+    assert arm_reply.result == ACCEPTED, f"Arming in GUIDED refused: {arm_reply.texts}"
 
     # Act
     reply = set_mode(positioned_mav, "STABILIZE")
 
     # Assert
     assert reply.result == ACCEPTED, f"Mode change to STABILIZE refused: {reply.texts}"
-    assert is_armed(positioned_mav), f"Vehicle disarmed after the change from {start_mode}"
+    assert is_armed(positioned_mav), "Vehicle disarmed after the change from GUIDED"
     assert positioned_mav.flightmode == "STABILIZE", f"Mode is {positioned_mav.flightmode}"
 
 

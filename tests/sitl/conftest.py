@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 from pymavlink import mavutil
 from helpers.flight_constants import (
-    ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
+    ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, GPS_ON, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
     VOLTAGE_TIMEOUT_S, VOLTAGE_TOLERANCE_V,
 )
 from helpers.mavlink_constants import (
@@ -43,6 +43,9 @@ FAILSAFE_BATTERY_SETUP = {"BATT_CRT_VOLT": 10.0, "BATT_LOW_TIMER": BATTERY_DELAY
 
 # Max time until no failsafe blocks arming after the cleanup (measured ~1 s; margin for CI)
 FAILSAFE_CLEAR_TIMEOUT_S = 30
+
+# Max time until the position is back after the GPS is switched on (measured ~0.5 s; margin for CI)
+GPS_BACK_TIMEOUT_S = 60
 
 # Parameters the geofence tests change; FENCE_ENABLE is first, so that the fence is off while the others change
 FENCE_PARAMS = [
@@ -236,6 +239,47 @@ def gcs_link(ready_mav):
         problems = clear_failsafes(ready_mav, link, saved_params)
         if problems:
             pytest.fail(f"Failsafe cleanup failed: {'; '.join(problems)}")
+
+
+# Switches the GPS on, waits for a good position and repairs SMART_RTL; returns a list of problems
+def restore_gps(mav):
+    if not set_param(mav, "SIM_GPS1_ENABLE", GPS_ON):
+        return [f"SIM_GPS1_ENABLE not restored to {GPS_ON}"]
+    problems = []
+    if not wait_for_position(mav, GPS_BACK_TIMEOUT_S):
+        problems.append(f"no position within {GPS_BACK_TIMEOUT_S} s after the GPS was switched on")
+    prearm_reply, clean = wait_for_clean_prearm(mav, FAILSAFE_CLEAR_TIMEOUT_S)
+    if not clean:
+        problems.append(f"arming is still blocked: {prearm_reply}")
+    status = wait_for_system_status(mav, mavutil.mavlink.MAV_STATE_STANDBY, READY_TIMEOUT_S)
+    if status != mavutil.mavlink.MAV_STATE_STANDBY:
+        problems.append(f"vehicle not ready: last state {status}")
+    if is_armed(mav) or mav.flightmode != "STABILIZE":
+        problems.append(f"vehicle is not disarmed in STABILIZE: mode {mav.flightmode}")
+    if problems:
+        return problems
+    # A GPS loss leaves SMART_RTL without a path; arming once with a good position saves a new one
+    arm_reply = send_command(mav, ARM_DISARM, 1)
+    if arm_reply.result != ACCEPTED:
+        problems.append(f"arming with a good position refused: {arm_reply}")
+    disarm_reply = send_command(mav, ARM_DISARM, 0)
+    if is_armed(mav):
+        problems.append(f"vehicle is still armed: {disarm_reply}")
+    return problems
+
+
+# Restores the GPS after the test; name it before flying_mav or positioned_mav in a test, so that its cleanup runs after
+# the landing and in STABILIZE (LAND works without GPS)
+@pytest.fixture
+def gps_cleanup(ready_mav):
+    request_telemetry(ready_mav, TELEMETRY_RATE_HZ)
+    enabled = read_param(ready_mav, "SIM_GPS1_ENABLE")
+    if enabled != GPS_ON:
+        pytest.fail(f"The GPS must be on before the test: SIM_GPS1_ENABLE is {enabled}")
+    yield
+    problems = restore_gps(ready_mav)
+    if problems:
+        pytest.fail(f"GPS cleanup failed: {'; '.join(problems)}")
 
 
 # Switches the fence off, clears its breach and points and restores the parameters; returns a list of problems

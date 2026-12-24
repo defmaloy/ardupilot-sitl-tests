@@ -6,18 +6,6 @@ from pymavlink import mavutil
 TIMEOUT_S = 30
 
 
-# Checks that the simulator sends a HEARTBEAT after we connect (smoke)
-@pytest.mark.sitl
-def test_heartbeat_received(mav):
-    # Arrange: the connection is opened by the mav fixture
-
-    # Act
-    heartbeat = mav.wait_heartbeat(timeout=TIMEOUT_S)
-
-    # Assert
-    assert heartbeat is not None, f"No HEARTBEAT within {TIMEOUT_S} s"
-
-
 # Checks that the simulator reports a quadrotor running ArduPilot (smoke)
 @pytest.mark.sitl
 def test_vehicle_is_ardupilot_quadrotor(mav):

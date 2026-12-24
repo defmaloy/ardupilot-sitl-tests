@@ -3,13 +3,13 @@ import time
 import pytest
 
 from helpers.flight_constants import (
-    ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, GROUND_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S,
-    VOLTAGE_TIMEOUT_S, VOLTAGE_TOLERANCE_V,
+    ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, GPS_OFF, GPS_ON, GROUND_TOLERANCE_M, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S,
+    MID_THROTTLE_PWM, VOLTAGE_TIMEOUT_S, VOLTAGE_TOLERANCE_V,
 )
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM, FAILED
 from helpers.mavlink_helpers import (
-    is_armed, record_altitudes, record_flight, reset_battery, send_command, set_param,
-    wait_for_disarm, wait_for_mode, wait_for_text, wait_for_voltage,
+    hold_throttle, is_armed, record_altitudes, record_flight, reset_battery, send_command, set_mode, set_param,
+    wait_for_altitude, wait_for_disarm, wait_for_mode, wait_for_position_lost, wait_for_text, wait_for_voltage,
 )
 
 # Values of FS_GCS_ENABLE: what to do when the link with the GCS is lost
@@ -53,6 +53,28 @@ STILL_FLYING_ALTITUDE_M = 2
 
 # Start of the STATUSTEXT warning about a low battery; the voltage follows
 LOW_BATTERY_WARNING = "Battery 1 is low"
+
+# Max time from the GPS loss to the lost position and to the failsafe (measured ~7 s and ~8 s; margin for CI)
+GPS_FAILSAFE_TIMEOUT_S = 20
+
+# STATUSTEXT messages of the EKF failsafe: with a change to LAND, without a mode change, and at its end
+EKF_FAILSAFE_LAND, EKF_FAILSAFE_REPORT = "EKF Failsafe: changed to Land Mode", "EKF Failsafe"
+EKF_FAILSAFE_CLEARED = "EKF Failsafe Cleared"
+
+# How long to watch that the mode does not change after the EKF failsafe, in seconds
+AFTER_EKF_FAILSAFE_WATCH_S = 6
+
+# How long the failsafe landing runs before the GPS comes back, in seconds
+LANDING_WITHOUT_GPS_S = 2
+
+# How long to watch the landing after the failsafe is cleared, in seconds; the vehicle stays high above the ground
+LANDING_WITH_GPS_S = 5
+
+# Smallest descent which proves that the landing continues, in metres (measured 1.9 m)
+MIN_DESCENT_M = 0.5
+
+# How long to watch the altitude after the return to GUIDED, in seconds
+GUIDED_AGAIN_WATCH_S = 4
 
 
 # Returns only the texts about a failsafe or the battery
@@ -390,3 +412,113 @@ def test_low_battery_during_link_rtl(gcs_link, flying_mav):
     assert mode == "LAND", f"Mode is {mode} at {BELOW_LOW_V} V, expected LAND"
     assert "Battery Failsafe" in record.texts, f"No battery failsafe reported: {record.texts}"
     assert is_armed(flying_mav), "Motors disarmed in flight"
+
+
+# Checks that a lost GPS in GUIDED starts a landing, which ends on the ground (state transition: GUIDED to LAND)
+@pytest.mark.sitl
+def test_gps_lost_in_guided_lands(gps_cleanup, flying_mav):
+    # Arrange: flying_mav hovers in GUIDED, which needs a position
+
+    # Act: armed at the ground means that the vehicle landed and did not fall
+    with record_flight(flying_mav) as record:
+        gps_off = set_param(flying_mav, "SIM_GPS1_ENABLE", GPS_OFF)
+        mode = wait_for_mode(flying_mav, "LAND", GPS_FAILSAFE_TIMEOUT_S)
+        ground_m = wait_for_altitude(flying_mav, 0, GROUND_TOLERANCE_M, LANDING_TIMEOUT_S)
+        armed_at_ground = is_armed(flying_mav)
+        disarmed = wait_for_disarm(flying_mav, LANDING_TIMEOUT_S)
+
+    # Assert: the text proves that the GPS loss caused the landing
+    assert gps_off, "GPS not switched off"
+    assert record.modes[0] == "GUIDED", f"Mode changed before the GPS loss: {record.modes}"
+    assert mode == "LAND", f"Mode is {mode} {GPS_FAILSAFE_TIMEOUT_S} s after the GPS loss, expected LAND"
+    assert EKF_FAILSAFE_LAND in record.texts, f"No EKF failsafe with a landing reported: {record.texts}"
+    assert ground_m is not None and abs(ground_m) <= GROUND_TOLERANCE_M, (
+        f"Ground not reached within {LANDING_TIMEOUT_S} s: last altitude {ground_m} m")
+    assert armed_at_ground, "Motors disarmed before the vehicle reached the ground"
+    assert disarmed, f"Vehicle did not disarm within {LANDING_TIMEOUT_S} s after reaching the ground"
+
+
+# Checks that a lost GPS is only reported in ALT_HOLD, which needs no position (decision table: mode without a position)
+@pytest.mark.sitl
+def test_gps_lost_in_alt_hold_keeps_flying(gps_cleanup, flying_mav):
+    # Arrange: flying_mav can still be climbing just below HOVER_ALTITUDE_M, so let it settle first
+    record_altitudes(flying_mav, LINK_BACK_WATCH_S)
+    with hold_throttle(flying_mav, MID_THROTTLE_PWM) as throttle_applied:
+        assert throttle_applied, "Throttle override not applied"
+        mode_reply = set_mode(flying_mav, "ALT_HOLD")
+        assert mode_reply.result == ACCEPTED, f"Mode change to ALT_HOLD refused: {mode_reply}"
+
+        # Act
+        with record_flight(flying_mav) as record:
+            gps_off = set_param(flying_mav, "SIM_GPS1_ENABLE", GPS_OFF)
+            failsafe_s = wait_for_text(flying_mav, EKF_FAILSAFE_REPORT, GPS_FAILSAFE_TIMEOUT_S)
+            record_altitudes(flying_mav, AFTER_EKF_FAILSAFE_WATCH_S)
+        armed_after = is_armed(flying_mav)
+
+    # Assert: the text proves that the autopilot noticed the GPS loss, or the test proves nothing
+    assert gps_off, "GPS not switched off"
+    assert set(record.modes) == {"ALT_HOLD"}, f"Mode changed after the GPS loss: {record.modes}"
+    assert failsafe_s is not None, f"No EKF failsafe within {GPS_FAILSAFE_TIMEOUT_S} s: {record.texts}"
+    assert record.altitudes_m, "No altitude received after the GPS loss"
+    assert stayed_at_hover(record.altitudes_m), f"Altitude not held: {record.altitudes_m}"
+    assert armed_after, "Motors disarmed in flight"
+
+
+# Checks that the landing continues when the GPS comes back, until GUIDED is requested (state transition: failsafe to cleared)
+@pytest.mark.sitl
+def test_gps_back_keeps_landing(gps_cleanup, flying_mav):
+    # Arrange
+    assert set_param(flying_mav, "SIM_GPS1_ENABLE", GPS_OFF), "GPS not switched off"
+    mode = wait_for_mode(flying_mav, "LAND", GPS_FAILSAFE_TIMEOUT_S)
+    assert mode == "LAND", f"Mode is {mode} after the GPS loss, expected LAND"
+    record_altitudes(flying_mav, LANDING_WITHOUT_GPS_S)
+
+    # Act
+    with record_flight(flying_mav) as landing:
+        gps_on = set_param(flying_mav, "SIM_GPS1_ENABLE", GPS_ON)
+        cleared_s = wait_for_text(flying_mav, EKF_FAILSAFE_CLEARED, GPS_FAILSAFE_TIMEOUT_S)
+        landing_altitudes_m = record_altitudes(flying_mav, LANDING_WITH_GPS_S)
+    guided_reply = set_mode(flying_mav, "GUIDED")
+    with record_flight(flying_mav) as guided:
+        record_altitudes(flying_mav, GUIDED_AGAIN_WATCH_S)
+
+    # Assert
+    assert gps_on, "GPS not switched on"
+    assert cleared_s is not None, f"Failsafe not cleared after the GPS came back: {landing.texts}"
+    assert set(landing.modes) == {"LAND"}, f"Mode changed after the GPS came back: {landing.modes}"
+    assert landing_altitudes_m, "No altitude received after the failsafe was cleared"
+    descent_m = landing_altitudes_m[0] - landing_altitudes_m[-1]
+    assert descent_m >= MIN_DESCENT_M, f"Landing did not continue: descent {descent_m} m"
+    assert guided_reply.result == ACCEPTED, f"Return to GUIDED refused: {guided_reply}"
+    assert set(guided.modes) == {"GUIDED"}, f"Mode is not GUIDED after the return: {guided.modes}"
+    assert guided.altitudes_m, "No altitude received after the return to GUIDED"
+    assert min(guided.altitudes_m) >= STILL_FLYING_ALTITUDE_M, f"Vehicle was too low: {guided.altitudes_m}"
+    assert max(guided.altitudes_m) - min(guided.altitudes_m) <= ALTITUDE_TOLERANCE_M, (
+        f"Altitude not held in GUIDED: {guided.altitudes_m}")
+    assert is_armed(flying_mav), "Motors disarmed in flight"
+
+
+# Checks that an armed vehicle without GPS can enter ALT_HOLD but not GUIDED (EP: modes without and with a position)
+@pytest.mark.sitl
+def test_mode_change_on_ground_without_gps(gps_cleanup, positioned_mav):
+    # Arrange: lose the position before arming, because the vehicle disarms by itself 10 s after it
+    assert set_param(positioned_mav, "SIM_GPS1_ENABLE", GPS_OFF), "GPS not switched off"
+    assert wait_for_position_lost(positioned_mav, GPS_FAILSAFE_TIMEOUT_S), (
+        f"Position not lost within {GPS_FAILSAFE_TIMEOUT_S} s after the GPS loss")
+    arm_reply = send_command(positioned_mav, ARM_DISARM, 1)
+    assert arm_reply.result == ACCEPTED, f"Arming in STABILIZE refused: {arm_reply}"
+
+    # Act: is_armed reads a new heartbeat, which also updates flightmode
+    guided_reply = set_mode(positioned_mav, "GUIDED")
+    armed_after_guided, mode_after_guided = is_armed(positioned_mav), positioned_mav.flightmode
+    alt_hold_reply = set_mode(positioned_mav, "ALT_HOLD")
+    armed_after_alt_hold, mode_after_alt_hold = is_armed(positioned_mav), positioned_mav.flightmode
+
+    # Assert
+    assert guided_reply.result == FAILED, f"GUIDED without a position was not refused: {guided_reply}"
+    assert "Mode change to Guided failed: requires position" in guided_reply.texts, guided_reply.texts
+    assert armed_after_guided, "Vehicle disarmed after the refused mode change"
+    assert mode_after_guided == "STABILIZE", f"Mode is {mode_after_guided}, expected STABILIZE"
+    assert alt_hold_reply.result == ACCEPTED, f"ALT_HOLD without a position refused: {alt_hold_reply}"
+    assert armed_after_alt_hold, "Vehicle disarmed after the change to ALT_HOLD"
+    assert mode_after_alt_hold == "ALT_HOLD", f"Mode is {mode_after_alt_hold}, expected ALT_HOLD"
