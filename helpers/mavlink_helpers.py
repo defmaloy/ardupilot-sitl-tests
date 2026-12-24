@@ -6,8 +6,8 @@ from pymavlink import mavutil
 from pymavlink.mavextra import distance_lat_lon
 
 from helpers.mavlink_constants import (
-    ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, FENCE_MISSION, NAV_TAKEOFF,
-    REQUEST_MESSAGE, RUN_PREARM_CHECKS,
+    ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, FENCE_MISSION, FLIGHT_MISSION,
+    NAV_TAKEOFF, REQUEST_MESSAGE, RUN_PREARM_CHECKS,
 )
 
 # How long to keep collecting STATUSTEXT messages after a COMMAND_ACK
@@ -374,6 +374,142 @@ def upload_fence_polygon(mav, points, timeout_s=10):
 def clear_fence_points(mav, timeout_s=5):
     mav.mav.mission_clear_all_send(mav.target_system, mav.target_component, FENCE_MISSION)
     return wait_for_fence_ack(mav, timeout_s)
+
+
+# One command of a mission: latitude and longitude in degrees, altitude above home in metres
+@dataclass
+class MissionItem:
+    command: int
+    latitude_deg: float = 0
+    longitude_deg: float = 0
+    altitude_m: float = 0
+
+
+# Answer to a mission upload: the MISSION_ACK result (None if there was no answer) and the item numbers the vehicle asked for
+@dataclass
+class UploadReply:
+    result: int | None
+    requested: list[int] = field(default_factory=list)
+
+
+# Waits for the MISSION_ACK of the flight plan; returns its result, or None if time runs out
+def wait_for_mission_ack(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        msg = mav.recv_match(type="MISSION_ACK", blocking=True, timeout=1)
+        if msg is not None and msg.mission_type == FLIGHT_MISSION:
+            return msg.type
+    return None
+
+
+# Uploads a mission; adds item 0 (home, which the vehicle replaces with its own), so items[0] is item 1; returns the UploadReply
+def upload_mission(mav, items, timeout_s=10):
+    all_items = [MissionItem(mavutil.mavlink.MAV_CMD_NAV_WAYPOINT), *items]
+    requested = []
+
+    # Called by pymavlink for each received message; sends the item that the autopilot asks for
+    def send_item(connection, msg):
+        if msg.get_type() not in ("MISSION_REQUEST", "MISSION_REQUEST_INT") or msg.mission_type != FLIGHT_MISSION:
+            return
+        requested.append(msg.seq)
+        item = all_items[msg.seq]
+        connection.mav.mission_item_int_send(
+            connection.target_system, connection.target_component, msg.seq,
+            mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, item.command, 0, 1, 0, 0, 0, 0,
+            round(item.latitude_deg * DEG_TO_INT), round(item.longitude_deg * DEG_TO_INT), item.altitude_m,
+            FLIGHT_MISSION)
+
+    mav.message_hooks.append(send_item)
+    try:
+        mav.mav.mission_count_send(mav.target_system, mav.target_component, len(all_items), FLIGHT_MISSION)
+        return UploadReply(wait_for_mission_ack(mav, timeout_s), requested)
+    finally:
+        mav.message_hooks.remove(send_item)
+
+
+# Asks how many mission items the vehicle has, with home as item 0; returns the number, or None if time runs out
+def read_mission_count(mav, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        mav.mav.mission_request_list_send(mav.target_system, mav.target_component, FLIGHT_MISSION)
+        msg = mav.recv_match(type="MISSION_COUNT", blocking=True, timeout=1)
+        if msg is not None and msg.mission_type == FLIGHT_MISSION:
+            return msg.count
+    return None
+
+
+# Asks for one mission item; returns the MISSION_ITEM_INT message, or None if time runs out
+def read_mission_item(mav, seq, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        mav.mav.mission_request_int_send(mav.target_system, mav.target_component, seq, FLIGHT_MISSION)
+        msg = mav.recv_match(type="MISSION_ITEM_INT", blocking=True, timeout=1)
+        if msg is not None and msg.mission_type == FLIGHT_MISSION and msg.seq == seq:
+            return msg
+    return None
+
+
+# Reads the whole mission back, with home as item 0; returns the MISSION_ITEM_INT messages, None for a missing item
+def read_mission(mav):
+    return [read_mission_item(mav, seq) for seq in range(read_mission_count(mav) or 0)]
+
+
+# Deletes the mission; returns the MISSION_ACK result, or None if time runs out
+def clear_mission(mav, timeout_s=5):
+    mav.mav.mission_clear_all_send(mav.target_system, mav.target_component, FLIGHT_MISSION)
+    return wait_for_mission_ack(mav, timeout_s)
+
+
+# What the vehicle did during a mission: its own reports of reached items, and its positions and modes, in the order of arrival
+@dataclass
+class MissionRecord:
+    reached: list[int] = field(default_factory=list)
+    positions: list[Position] = field(default_factory=list)
+    modes: list[str] = field(default_factory=list)
+
+
+# Records reached items, positions and modes inside the with block, also while other helpers read messages
+@contextmanager
+def record_mission(mav):
+    record = MissionRecord()
+
+    # Called by pymavlink for each received message
+    def save_message(_connection, msg):
+        msg_type = msg.get_type()
+        if msg_type == "MISSION_ITEM_REACHED":
+            record.reached.append(msg.seq)
+        elif msg_type == "GLOBAL_POSITION_INT":
+            record.positions.append(to_position(msg))
+        elif msg_type == "HEARTBEAT":
+            record.modes.append(mavutil.mode_string_v10(msg))
+
+    mav.message_hooks.append(save_message)
+    try:
+        yield record
+    finally:
+        mav.message_hooks.remove(save_message)
+
+
+# Reads messages until the MissionRecord contains the reached item; returns True or False
+def wait_for_item_reached(mav, record, seq, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while seq not in record.reached and time.monotonic() < deadline:
+        mav.recv_match(blocking=True, timeout=1)
+    return seq in record.reached
+
+
+# Waits until MISSION_CURRENT shows the item number; returns the last number seen, or None
+def wait_for_current_item(mav, seq, timeout_s=5):
+    deadline = time.monotonic() + timeout_s
+    last_seq = None
+    while time.monotonic() < deadline:
+        msg = mav.recv_match(type="MISSION_CURRENT", blocking=True, timeout=1)
+        if msg is None:
+            continue
+        last_seq = msg.seq
+        if last_seq == seq:
+            break
+    return last_seq
 
 
 # Waits until the measured battery voltage is within the tolerance; returns the last voltage seen, or None

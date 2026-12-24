@@ -10,9 +10,10 @@ from helpers.mavlink_constants import (
     ACCEPTED, ARM_DISARM, DO_FENCE_ENABLE, FENCE_CEILING, FENCE_CIRCLE, FENCE_POLYGON,
 )
 from helpers.mavlink_helpers import (
-    CommandReply, GcsLink, clear_fence_points, is_armed, read_param, release_rc_override, request_telemetry,
-    reset_battery, send_command, set_mode, set_param, set_params, takeoff, wait_for_altitude, wait_for_clean_prearm,
-    wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status, wait_for_voltage,
+    CommandReply, GcsLink, clear_fence_points, clear_mission, is_armed, read_mission_count, read_param,
+    release_rc_override, request_telemetry, reset_battery, send_command, set_mode, set_param, set_params,
+    takeoff, wait_for_altitude, wait_for_clean_prearm, wait_for_disarm, wait_for_position, wait_for_prearm,
+    wait_for_system_status, wait_for_voltage,
 )
 
 
@@ -267,3 +268,29 @@ def fence_cleanup(ready_mav):
     problems = clear_fence(ready_mav, saved_params)
     if problems:
         pytest.fail(f"Fence cleanup failed: {'; '.join(problems)}")
+
+
+# Deletes the mission after the test and restores MIS_RESTART; name it before flying_mav, guided_mav or positioned_mav in a
+# test, so that its cleanup runs after the landing and in STABILIZE (a running mission cannot be deleted)
+@pytest.fixture
+def mission_cleanup(ready_mav):
+    request_telemetry(ready_mav, TELEMETRY_RATE_HZ)
+    restart = read_param(ready_mav, "MIS_RESTART")
+    if restart is None:
+        pytest.fail("MIS_RESTART not received before the test")
+    count = read_mission_count(ready_mav)
+    # A vehicle without a mission has 0 items, or only home
+    if count is None or count > 1:
+        pytest.fail(f"The vehicle must have no mission before the test: {count} items")
+    yield
+    problems = []
+    result = clear_mission(ready_mav)
+    if result != mavutil.mavlink.MAV_MISSION_ACCEPTED:
+        problems.append(f"mission not deleted: MISSION_ACK {result}")
+    count = read_mission_count(ready_mav)
+    if count != 0:
+        problems.append(f"{count} mission items left, expected 0")
+    if not set_param(ready_mav, "MIS_RESTART", restart):
+        problems.append(f"MIS_RESTART not restored to {restart}")
+    if problems:
+        pytest.fail(f"Mission cleanup failed: {'; '.join(problems)}")
