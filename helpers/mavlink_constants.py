@@ -42,5 +42,14 @@ FENCE_FLOOR = mavutil.mavlink.FENCE_TYPE_ALT_MIN
 # Mission type of the geofence points in the mission messages
 FENCE_MISSION = mavutil.mavlink.MAV_MISSION_TYPE_FENCE
 
+# Mission type of the flight plan (the mission that AUTO mode flies)
+FLIGHT_MISSION = mavutil.mavlink.MAV_MISSION_TYPE_MISSION
+
+# MAVLink command that switches to AUTO and starts the mission, also with the throttle stick down
+MISSION_START = mavutil.mavlink.MAV_CMD_MISSION_START
+
+# MAVLink command that selects the current mission item (param 1 = item number)
+SET_MISSION_CURRENT = mavutil.mavlink.MAV_CMD_DO_SET_MISSION_CURRENT
+
 # Mode flag which says that param 2 of DO_SET_MODE is an ArduPilot mode number
 CUSTOM_MODE_FLAG = mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
