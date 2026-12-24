@@ -6,7 +6,7 @@ from pymavlink import mavutil
 from pymavlink.mavextra import distance_lat_lon
 
 from helpers.mavlink_constants import (
-    ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, NAV_TAKEOFF,
+    ACCEPTED, BATTERY_RESET, CUSTOM_MODE_FLAG, DO_REPOSITION, DO_SET_MODE, FENCE_MISSION, NAV_TAKEOFF,
     REQUEST_MESSAGE, RUN_PREARM_CHECKS,
 )
 
@@ -234,6 +234,12 @@ def read_position(mav, timeout_s=5):
     return None if msg is None else to_position(msg)
 
 
+# Returns the last Position received so far, without waiting; None if there was none
+def last_position(mav):
+    msg = mav.messages.get("GLOBAL_POSITION_INT")
+    return None if msg is None else to_position(msg)
+
+
 # Asks for the home position; returns (latitude, longitude) in degrees, or None if time runs out
 def read_home(mav, timeout_s=5):
     mav.mav.command_long_send(
@@ -326,6 +332,48 @@ def set_param(mav, name, value, timeout_s=5):
         if msg is not None and msg.param_id == name and abs(msg.param_value - value) <= PARAM_TOLERANCE:
             return True
     return False
+
+
+# Sets several parameters in the given order; returns the names of those that were not confirmed
+def set_params(mav, values):
+    return [name for name, value in values.items() if not set_param(mav, name, value)]
+
+
+# Waits for the MISSION_ACK of the geofence points; returns True if they were accepted
+def wait_for_fence_ack(mav, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        msg = mav.recv_match(type="MISSION_ACK", blocking=True, timeout=1)
+        if msg is not None and msg.mission_type == FENCE_MISSION:
+            return msg.type == mavutil.mavlink.MAV_MISSION_ACCEPTED
+    return False
+
+
+# Uploads one inclusion polygon (the vehicle must stay inside) from (latitude, longitude) points; returns True or False
+def upload_fence_polygon(mav, points, timeout_s=10):
+    # Called by pymavlink for each received message; sends the point that the autopilot asks for
+    def send_point(connection, msg):
+        if msg.get_type() not in ("MISSION_REQUEST", "MISSION_REQUEST_INT") or msg.mission_type != FENCE_MISSION:
+            return
+        latitude_deg, longitude_deg = points[msg.seq]
+        connection.mav.mission_item_int_send(
+            connection.target_system, connection.target_component, msg.seq,
+            mavutil.mavlink.MAV_FRAME_GLOBAL, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION,
+            0, 0, len(points), 0, 0, 0,
+            round(latitude_deg * DEG_TO_INT), round(longitude_deg * DEG_TO_INT), 0, FENCE_MISSION)
+
+    mav.message_hooks.append(send_point)
+    try:
+        mav.mav.mission_count_send(mav.target_system, mav.target_component, len(points), FENCE_MISSION)
+        return wait_for_fence_ack(mav, timeout_s)
+    finally:
+        mav.message_hooks.remove(send_point)
+
+
+# Deletes all geofence points; returns True or False
+def clear_fence_points(mav, timeout_s=5):
+    mav.mav.mission_clear_all_send(mav.target_system, mav.target_component, FENCE_MISSION)
+    return wait_for_fence_ack(mav, timeout_s)
 
 
 # Waits until the measured battery voltage is within the tolerance; returns the last voltage seen, or None

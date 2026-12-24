@@ -39,7 +39,7 @@ The levels follow the ISTQB (International Software Testing Qualifications Board
 | 3 | Flight modes: STABILIZE, ALT_HOLD, LOITER, GUIDED, AUTO, RTL, LAND | High | EP, BVA, state transition, error guessing |
 | 4 | Takeoff, move and land in GUIDED mode | Medium, but the areas below depend on it | EP, BVA, state transition, error guessing |
 | 5 | Failsafes: lost ground station link, low battery | High | Decision table, BVA, state transition, error guessing |
-| 6 | Geofence | High | BVA |
+| 6 | Geofence | High | State transition, BVA, EP, decision table, error guessing |
 | 7 | Missions in AUTO mode | Medium | State transition, error guessing |
 | 8 | Parameters: read, write, out-of-range values | Low | EP, BVA |
 

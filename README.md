@@ -48,3 +48,4 @@ The test design, the decisions and the final check are made by a person. A Claud
 ## Known issues
 
 - [#7](https://github.com/serhii-voronyi/ardupilot-sitl-tests/issues/7): Copter-4.7.3 accepts flight mode numbers above 255 in `MAV_CMD_DO_SET_MODE` and keeps only the low 8 bits, so 256 switches to STABILIZE. The test `test_mode_number_above_8_bits_refused` is marked as a strict xfail (expected failure) and will start failing when the bug is fixed upstream. Reported to ArduPilot in [#33416](https://github.com/ArduPilot/ardupilot/issues/33416#issuecomment-7971414428).
+- [#19](https://github.com/serhii-voronyi/ardupilot-sitl-tests/issues/19): in Copter-4.7.3 the geofence does not react when `FENCE_ENABLE` is switched off and on again while the vehicle is outside the fence. The test `test_fence_reacts_after_off_and_on` is marked as a strict xfail and will start failing when the bug is fixed upstream.
