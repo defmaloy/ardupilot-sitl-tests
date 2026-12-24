@@ -30,5 +30,17 @@ BATTERY_RESET = mavutil.mavlink.MAV_CMD_BATTERY_RESET
 # MAVLink command that runs the pre-arm checks now; the reasons arrive as STATUSTEXT messages
 RUN_PREARM_CHECKS = mavutil.mavlink.MAV_CMD_RUN_PREARM_CHECKS
 
+# MAVLink command that switches the geofence (param 1 = 0 for off, 1 for on; param 2 = mask of fence types)
+DO_FENCE_ENABLE = mavutil.mavlink.MAV_CMD_DO_FENCE_ENABLE
+
+# Geofence types (a bit mask): maximum altitude, circle around home, polygon, minimum altitude
+FENCE_CEILING = mavutil.mavlink.FENCE_TYPE_ALT_MAX
+FENCE_CIRCLE = mavutil.mavlink.FENCE_TYPE_CIRCLE
+FENCE_POLYGON = mavutil.mavlink.FENCE_TYPE_POLYGON
+FENCE_FLOOR = mavutil.mavlink.FENCE_TYPE_ALT_MIN
+
+# Mission type of the geofence points in the mission messages
+FENCE_MISSION = mavutil.mavlink.MAV_MISSION_TYPE_FENCE
+
 # Mode flag which says that param 2 of DO_SET_MODE is an ArduPilot mode number
 CUSTOM_MODE_FLAG = mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED

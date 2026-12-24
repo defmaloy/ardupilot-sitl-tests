@@ -6,10 +6,12 @@ from helpers.flight_constants import (
     ALTITUDE_TOLERANCE_M, BATTERY_DELAY_S, HOVER_ALTITUDE_M, LANDING_TIMEOUT_S, TAKEOFF_TIMEOUT_S,
     VOLTAGE_TIMEOUT_S, VOLTAGE_TOLERANCE_V,
 )
-from helpers.mavlink_constants import ACCEPTED, ARM_DISARM
+from helpers.mavlink_constants import (
+    ACCEPTED, ARM_DISARM, DO_FENCE_ENABLE, FENCE_CEILING, FENCE_CIRCLE, FENCE_POLYGON,
+)
 from helpers.mavlink_helpers import (
-    CommandReply, GcsLink, is_armed, read_param, release_rc_override, request_telemetry,
-    reset_battery, send_command, set_mode, set_param, takeoff, wait_for_altitude, wait_for_clean_prearm,
+    CommandReply, GcsLink, clear_fence_points, is_armed, read_param, release_rc_override, request_telemetry,
+    reset_battery, send_command, set_mode, set_param, set_params, takeoff, wait_for_altitude, wait_for_clean_prearm,
     wait_for_disarm, wait_for_position, wait_for_prearm, wait_for_system_status, wait_for_voltage,
 )
 
@@ -40,6 +42,18 @@ FAILSAFE_BATTERY_SETUP = {"BATT_CRT_VOLT": 10.0, "BATT_LOW_TIMER": BATTERY_DELAY
 
 # Max time until no failsafe blocks arming after the cleanup (measured ~1 s; margin for CI)
 FAILSAFE_CLEAR_TIMEOUT_S = 30
+
+# Parameters the geofence tests change; FENCE_ENABLE is first, so that the fence is off while the others change
+FENCE_PARAMS = [
+    "FENCE_ENABLE", "FENCE_TYPE", "FENCE_ACTION", "FENCE_ALT_MAX", "FENCE_ALT_MIN", "FENCE_RADIUS",
+]
+
+# Params of DO_FENCE_ENABLE: off, for all fence types except the floor (switching the floor off with this command
+# would block its automatic start until the simulator restarts)
+FENCE_OFF, ALL_FENCES_EXCEPT_FLOOR = 0, FENCE_CEILING | FENCE_CIRCLE | FENCE_POLYGON
+
+# Max time until the fence does not block arming after the cleanup (measured ~1 s; margin for CI)
+FENCE_CLEAR_TIMEOUT_S = 30
 
 
 # Opens one MAVLink connection to the simulator for the whole test session
@@ -216,3 +230,40 @@ def gcs_link(ready_mav):
         problems = clear_failsafes(ready_mav, link, saved_params)
         if problems:
             pytest.fail(f"Failsafe cleanup failed: {'; '.join(problems)}")
+
+
+# Switches the fence off, clears its breach and points and restores the parameters; returns a list of problems
+def clear_fence(mav, saved_params):
+    problems = []
+    # Only this command clears an old breach; it must come before FENCE_ENABLE = 0, which would make it do nothing
+    off_reply = send_command(mav, DO_FENCE_ENABLE, FENCE_OFF, ALL_FENCES_EXCEPT_FLOOR)
+    if off_reply.result != ACCEPTED:
+        problems.append(f"fence not switched off: {off_reply}")
+    not_restored = set_params(mav, saved_params)
+    if not_restored:
+        problems.append(f"parameters not restored: {not_restored}")
+    if not clear_fence_points(mav):
+        problems.append("fence points not deleted")
+    total = read_param(mav, "FENCE_TOTAL")
+    if total != 0:
+        problems.append(f"FENCE_TOTAL is {total}, expected 0")
+    prearm_reply, clean = wait_for_clean_prearm(mav, FENCE_CLEAR_TIMEOUT_S)
+    if not clean:
+        problems.append(f"arming is still blocked: {prearm_reply}")
+    return problems
+
+
+# Restores the geofence after the test; name it before flying_mav or positioned_mav in a test, so that its cleanup
+# runs after the landing
+@pytest.fixture
+def fence_cleanup(ready_mav):
+    request_telemetry(ready_mav, TELEMETRY_RATE_HZ)
+    saved_params = {name: read_param(ready_mav, name) for name in FENCE_PARAMS}
+    if None in saved_params.values():
+        pytest.fail(f"Parameters not received before the test: {saved_params}")
+    if saved_params["FENCE_ENABLE"] != 0:
+        pytest.fail("The fence is on before the test")
+    yield
+    problems = clear_fence(ready_mav, saved_params)
+    if problems:
+        pytest.fail(f"Fence cleanup failed: {'; '.join(problems)}")
