@@ -28,6 +28,12 @@ POSITION_TOLERANCE_M = 1
 # Max time to wait until the vehicle reaches the point (measured ~5 s; margin for CI)
 MOVE_TIMEOUT_S = 20
 
+# Throttle stick in the middle, in microseconds; too high to enter STABILIZE on the ground, holds the altitude in flight
+MID_THROTTLE_PWM = 1500
+
+# Values of SIM_GPS1_ENABLE: the simulated GPS
+GPS_OFF, GPS_ON = 0, 1
+
 # Delay before the battery failsafe starts in the failsafe tests, in seconds (BATT_LOW_TIMER; the default is 10 s)
 BATTERY_DELAY_S = 3
 
