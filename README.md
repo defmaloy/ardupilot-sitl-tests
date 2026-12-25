@@ -78,7 +78,7 @@ CI (Continuous Integration) on GitHub Actions builds the image and runs all test
 
 ## How AI is used
 
-A Claude Code agent prepares the test design tables and writes most of the code. A person approves every table, makes the important decisions and does the final check. A second, read-only agent (`test-reviewer`) reviews the tests.
+A Claude Code agent prepares the test design tables and writes most of the code. I approve every table, make the important decisions and do the final check. A second, read-only agent (`test-reviewer`) reviews the tests.
 
 ## Documents
 
