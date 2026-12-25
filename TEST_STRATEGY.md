@@ -37,17 +37,15 @@ The levels follow the ISTQB (International Software Testing Qualifications Board
 | 1 | Connection and boot | Low, but every other area depends on it | Smoke, state transition |
 | 2 | Arming and pre-arm checks | High | EP, BVA, state transition, error guessing |
 | 3 | Flight modes: STABILIZE, ALT_HOLD, LOITER, GUIDED, AUTO, RTL, LAND | High | EP, BVA, state transition, error guessing |
-| 4 | Takeoff, move and land in GUIDED mode | Medium, but the areas below depend on it | EP, BVA, state transition, error guessing |
-| 5 | Failsafes: lost ground station link, low battery, lost GPS | High | Decision table, BVA, state transition, error guessing |
+| 4 | Takeoff, move and land in GUIDED mode | Medium, but the flight tests in the areas below depend on it | EP, BVA, state transition, error guessing |
+| 5 | Failsafes: lost ground station link, low battery, lost GPS (Global Positioning System) | High | Decision table, BVA, state transition, error guessing |
 | 6 | Geofence | High | State transition, BVA, EP, decision table, error guessing |
 | 7 | Missions in AUTO mode | Medium | State transition, EP, decision table, error guessing |
 | 8 | Parameters: read, write, out-of-range values | Low | State transition, EP, BVA, error guessing |
 
 EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 
-**Order of work:** first come the areas that others depend on, then the rest by risk. For example, takeoff and landing come before failsafes, because a failsafe in flight can be tested only when the vehicle can take off and land safely.
-
-**Techniques:** for an area without tests, the techniques are a plan. They are updated when its test design table is approved.
+**Order of work:** first came the areas that others depend on, then the rest by risk. For example, takeoff and landing came before failsafes, because a failsafe in flight can be tested only when the vehicle can take off and land safely.
 
 ### Out of scope
 
@@ -89,10 +87,7 @@ EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 
 **Works today:** on every pull request and every push to `main`, the Docker image is built, a fresh simulator starts, and all tests run. The run is skipped when only documents or agent settings changed. After a run on `main`, also when tests failed, the Allure report is published to GitHub Pages.
 
-**Planned:**
-
-- Unit tests for the helpers, before the Docker build
-- SITL tests split between several simulators, to keep the run short
+**Planned:** unit tests for the helpers, before the Docker build.
 
 ## 11. Known limits
 
