@@ -87,12 +87,11 @@ EP = Equivalence Partitioning, BVA = Boundary Value Analysis.
 
 ## 10. CI pipeline
 
-**Works today:** on every pull request and every push to `main`, the Docker image is built, a fresh simulator starts, and all tests run. The run is skipped when only documents or agent settings changed.
+**Works today:** on every pull request and every push to `main`, the Docker image is built, a fresh simulator starts, and all tests run. The run is skipped when only documents or agent settings changed. After a run on `main`, also when tests failed, the Allure report is published to GitHub Pages.
 
 **Planned:**
 
 - Unit tests for the helpers, before the Docker build
-- Allure report for every run
 - SITL tests split between several simulators, to keep the run short
 
 ## 11. Known limits

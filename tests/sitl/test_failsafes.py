@@ -1,5 +1,6 @@
 import time
 
+import allure
 import pytest
 
 from helpers.flight_constants import (
@@ -11,6 +12,9 @@ from helpers.mavlink_helpers import (
     hold_throttle, is_armed, record_altitudes, record_flight, reset_battery, send_command, set_mode, set_param,
     wait_for_altitude, wait_for_disarm, wait_for_mode, wait_for_position_lost, wait_for_text, wait_for_voltage,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("5. Failsafes")
 
 # Values of FS_GCS_ENABLE: what to do when the link with the GCS is lost
 GCS_NO_ACTION, GCS_RTL, GCS_LAND = 0, 1, 5

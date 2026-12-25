@@ -1,4 +1,5 @@
-# Runs the SITL tests on pull requests and on pushes to main, except when only documents or agent settings changed
+# Runs the SITL tests on pull requests and on pushes to main, except when only documents or agent settings changed.
+# On a push to main it also publishes the Allure report to GitHub Pages
 name: Tests
 
 on:
@@ -19,6 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     # Stop a stuck run instead of waiting for the 6-hour default
     timeout-minutes: 90
+    permissions:
+      contents: read
+    # Tells the publish job whether there is a report to publish
+    outputs:
+      report-upload: ${{ steps.upload-report.outcome }}
 
     steps:
       # Download the repository code
@@ -54,11 +60,55 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      # Run all tests
+      # Run all tests and save the results for the Allure report
       - name: Run tests
-        run: pytest -v
+        id: tests
+        run: pytest -v --alluredir=allure-results
 
       # Show the simulator log, even when tests fail, to help debugging
       - name: Show simulator log
         if: always()
         run: docker logs sitl
+
+      # The report steps run only on main, also when tests failed, but not when the run was cancelled or no test ran
+      - name: Set up Node.js
+        id: node
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.tests.outcome != 'skipped' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Create the report as one HTML file, with the tests grouped by area
+      - name: Create the Allure report
+        id: report
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: npx -y allure@3.34.1 awesome allure-results --single-file --group-by feature --report-language en -o allure-report
+
+      # Save the report for the publish job
+      - name: Upload the Allure report
+        id: upload-report
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: allure-report
+
+  # Publishes the report, also when tests failed, so that the public report always shows the real result
+  publish-report:
+    needs: sitl-tests
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.sitl-tests.outputs.report-upload == 'success' }}
+    runs-on: ubuntu-latest
+    # Stop a stuck deployment instead of waiting for the 6-hour default
+    timeout-minutes: 15
+    # Only this job may publish to GitHub Pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      # Publish the uploaded report
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,5 +1,9 @@
+import allure
 import pytest
 from pymavlink import mavutil
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("1. Connection and boot")
 
 
 # Max time to wait for the simulator (CI machines are slower)
