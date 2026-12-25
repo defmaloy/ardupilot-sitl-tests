@@ -1,5 +1,6 @@
 import math
 
+import allure
 import pytest
 from pymavlink import mavutil
 
@@ -9,6 +10,9 @@ from helpers.mavlink_helpers import (
     reopen_connection, request_param, request_param_by_index, request_restart, send_command, set_param,
     wait_for_disconnect, wait_for_system_status, write_param,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("8. Parameters")
 
 # Reasons in PARAM_ERROR: unknown name or index, not a finite number, read-only parameter
 DOES_NOT_EXIST = mavutil.mavlink.MAV_PARAM_ERROR_DOES_NOT_EXIST

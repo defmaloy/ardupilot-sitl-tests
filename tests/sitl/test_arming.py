@@ -1,11 +1,15 @@
 import time
 
+import allure
 import pytest
 
 from helpers.mavlink_constants import ACCEPTED, ARM_DISARM, FAILED
 from helpers.mavlink_helpers import (
     is_armed, override_throttle, send_command, set_mode, wait_for_text,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("2. Arming and pre-arm checks")
 
 # Time after the arm command when the vehicle must still be armed (DISARM_DELAY is 10 s; margin for CI)
 STILL_ARMED_S = 5

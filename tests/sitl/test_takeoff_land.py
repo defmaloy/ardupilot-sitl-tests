@@ -1,3 +1,4 @@
+import allure
 import pytest
 from pymavlink import mavutil
 from pymavlink.mavextra import gps_newpos
@@ -12,6 +13,9 @@ from helpers.mavlink_helpers import (
     send_command, set_mode, takeoff, wait_for_altitude, wait_for_disarm, wait_for_point,
     wait_for_system_status,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("4. Takeoff, move and land in GUIDED mode")
 
 # Vehicle status on the ground
 STANDBY = mavutil.mavlink.MAV_STATE_STANDBY

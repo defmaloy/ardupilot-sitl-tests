@@ -1,3 +1,4 @@
+import allure
 import pytest
 from pymavlink import mavutil
 from pymavlink.mavextra import gps_newpos
@@ -12,6 +13,9 @@ from helpers.mavlink_helpers import (
     read_mission_count, read_position, record_altitudes, record_mission, send_command, set_mode, set_param,
     upload_mission, wait_for_altitude, wait_for_current_item, wait_for_disarm, wait_for_item_reached, wait_for_point,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("7. Missions in AUTO mode")
 
 # Mission commands: fly to a point, return home and land, land at the current place
 WAYPOINT = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT

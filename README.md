@@ -41,6 +41,20 @@ docker stop sitl
 
 CI (Continuous Integration) on GitHub Actions builds the image and runs all tests on every pull request and every push to `main`, except when only documents or agent settings changed (`.github/workflows/tests.yml`).
 
+## Test report
+
+The [Allure report](https://serhii-voronyi.github.io/ardupilot-sitl-tests/) shows the result of the last run on `main`. The expected failures (xfail) are shown as "skipped" in Allure.
+
+To create the report locally, start a fresh simulator first (see above). Node.js 24 or newer is required.
+
+```
+# Run the tests and save the results, without the results of earlier runs
+pytest -v --alluredir=allure-results --clean-alluredir
+
+# Create the report: allure-report/index.html
+npx -y allure@3.34.1 awesome allure-results --single-file --group-by feature --report-language en -o allure-report
+```
+
 ## How AI is used
 
 The test design, the decisions and the final check are made by a person. A Claude Code agent writes most of the code from approved design tables, and a second, read-only agent (`test-reviewer`) reviews it. Safety-critical tests are proved with a deliberate fault: the behaviour is broken on purpose, and the test must fail.

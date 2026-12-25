@@ -1,3 +1,4 @@
+import allure
 import pytest
 from pymavlink.mavextra import gps_newpos
 
@@ -13,6 +14,9 @@ from helpers.mavlink_helpers import (
     record_flight, reposition, send_command, set_mode, set_param, set_params, takeoff, upload_fence_polygon,
     wait_for_altitude, wait_for_mode, wait_for_point, wait_for_text,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("6. Geofence")
 
 # Values of FENCE_ACTION: what to do after a breach
 REPORT_ONLY, RTL_ACTION, LAND_ACTION = 0, 1, 2

@@ -1,5 +1,6 @@
 import time
 
+import allure
 import pytest
 from pymavlink.mavextra import gps_newpos
 
@@ -15,6 +16,9 @@ from helpers.mavlink_helpers import (
     read_position, record_altitudes, reposition, send_command, set_mode, wait_for_altitude,
     wait_for_disarm, wait_for_point, wait_for_text,
 )
+
+# Groups the tests of this file in the Allure report
+pytestmark = allure.feature("3. Flight modes")
 
 # Param 1 of DO_SET_MODE with no mode flags set
 NO_MODE_FLAGS = 0
